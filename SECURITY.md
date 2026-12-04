@@ -27,7 +27,7 @@ authenticating reverse proxy.
 It does refuse requests that other web pages make through a visitor's browser:
 
 - Host pinning: any `Host` other than `youtube-manager` (the Compose service name),
-  `localhost`, `127.0.0.1` (for healthchecks) or an entry of the comma-separated
+  `localhost` and `127.0.0.1` (for healthchecks), or an entry of the comma-separated
   `YTM_ALLOWED_HOSTS` (the name the reverse proxy serves the UI under) gets 400, which
   blocks DNS rebinding. The port is not compared.
 - A cross-origin guard: every request other than GET, HEAD and OPTIONS must come from the

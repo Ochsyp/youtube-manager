@@ -186,8 +186,8 @@ smoke test.
 
 - **Low-quality downloads.** No bgutil provider of the plugin's release is reachable
   ([Requirements](#requirements)).
-- **Every request gets 400.** The `Host` is not in `YTM_ALLOWED_HOSTS`, also for a client
-  that reaches the published port directly ([host pinning](SECURITY.md#known-exposure)).
+- **Every request gets 400.** The `Host` is not in `YTM_ALLOWED_HOSTS`, or a client
+  reaches the published port directly ([host pinning](SECURITY.md#known-exposure)).
 - **Every POST gets 403.** The proxy drops the port from `Host`; in nginx use
   `proxy_set_header Host $http_host;` ([Reverse proxy](#deploying)).
 - **Nothing is filed.** The `LIBRARY_SENTINEL` file is missing, which the worker logs at
