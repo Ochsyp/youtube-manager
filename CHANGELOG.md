@@ -7,6 +7,14 @@ describes.
 
 ## [Unreleased]
 
+### Changed
+
+- README, CONTRIBUTING and SECURITY say each fact once, with a link from the other places. The
+  test commands live in CONTRIBUTING's Checks, the web UI's protections in SECURITY's Known
+  exposure, and a few repeated sentences are gone. Warnings stay where the reader acts. No fact
+  is dropped, and the repository standard's blocks are unchanged.
+  ([#61](https://github.com/Ochsyp/youtube-manager/pull/61))
+
 ## [1.2.5] - 2026-11-28
 
 A patch release with the fixes from the second final check. yt-dlp stays at 2026.11.23 and the

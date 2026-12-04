@@ -82,16 +82,23 @@ keeps the old private flag. Then that pull request merges before anything else: 
 
 ## Checks
 
-Run the test suite from the repository root, as the README's Running tests section describes:
+Run the test suite from the repository root with [uv](https://docs.astral.sh/uv/), which fetches
+a standalone CPython 3.13, so no system Python is needed (on Windows this also sidesteps the
+Microsoft Store Python):
 
-```text
+```sh
 uv run --no-project --python 3.13 --with-requirements requirements.txt --with-requirements requirements-dev.txt python -m pytest -q
 ```
 
 Tests marked `posix` need `os.killpg` and `SIGKILL`, so they skip on Windows. CI runs `ci/test`
-on Linux, where a skipped test fails the run. CI's `image` job also builds the image for amd64 and
-arm64 and smoke-tests each build with `scripts/smoke-test-image.sh`; it pushes nothing. On Linux
-with Docker, `bash scripts/smoke-test-image.sh youtube-manager` runs the same smoke test locally.
+on Linux (`.github/workflows/ci.yml`), where they run with the rest of the suite and a skipped
+test fails the run. The suite writes only under pytest's temp directories, never to `data/`,
+`/downloads` or `/media`.
+
+CI's `image` job also builds the image for amd64 and arm64 and smoke-tests each build with
+`scripts/smoke-test-image.sh`; it pushes nothing. On Linux with Docker,
+`bash scripts/smoke-test-image.sh youtube-manager` runs the same smoke test on a local build
+(README, [Building from a checkout](README.md#deploying)).
 
 ## Test data
 
@@ -104,8 +111,9 @@ privacy rules are the `base` pack.
 The database's schema version is its `PRAGMA user_version`, and `SCHEMA_VERSION` in
 `youtube_manager/database.py` is the version a release creates and migrates to. A schema change
 adds a step to `MIGRATIONS` there, keyed by the version it brings the database to, and raises
-`SCHEMA_VERSION` to that key. At start the web UI copies the database into `data/backups`, then
-runs each pending step in one transaction with the version it reaches.
+`SCHEMA_VERSION` to that key. At start the web UI runs each pending step in one transaction with
+the version it reaches, after the copy README's
+[Backups and restore](README.md#backups-and-restore) describes.
 
 - A step the previous release keeps working through takes the next version in its hundred, such
   as 2 after 1, and the release can be a minor. Such a step may add a nullable column, a
@@ -115,7 +123,7 @@ runs each pending step in one transaction with the version it reaches.
 - Any other step takes the next hundred, such as 101 after 1: a dropped, renamed or retyped
   column, a NOT NULL column without a DDL default, a UNIQUE or CHECK constraint. Releases that
   know schema versions refuse the migrated file and older ones would misread it, so the release
-  is a major, with the `### Migration (cannot be rolled back)` subsection described below.
+  is a major ([Versioning](#versioning)).
 - A step runs against a live file and against today's ORM. It must therefore be a no-op on a
   database it finds already done, including columns, tables and indexes that an earlier step
   already created from the ORM.
@@ -179,9 +187,7 @@ script or automation publishes a release, or edits or deletes a published one.
   repository's seal itself: it installs only sealed releases of its own deployment, and those
   carry the pin. Before a reviewed change moves the pin, whoever writes that change verifies
   `seal/vX.Y.Z` against the release key, and checks that the digest it pins is the one this
-  release names. This is how the host meets the seal check in `SECURITY.md`, Sealed releases:
-  the host's own sealed release carries the pin, and that pin moves only after this
-  repository's seal has been verified.
+  release names. This is how the host meets the seal check in `SECURITY.md`, Sealed releases.
 - **The hold.** A release that is published but not yet sealed, or whose seal does not verify, is
   held: the pin stays on the last sealed release, and the host keeps running that image
   unchanged. Such a release reaches the host only after it is sealed and a new sealed release of
@@ -202,7 +208,7 @@ and the database.
 - **Patch**: fixes and dependency updates, yt-dlp included. Dependabot's yt-dlp pull requests
   become patch releases. When one raises the bgutil plugin, raise the provider image in
   `compose.example.yaml` to the same release in that pull request; the tests fail until they
-  match. A host's provider of the same major release keeps working, with a warning in the log.
+  match.
 
 `release-prepare` also sets the README's install command to `YTM_VERSION=X.Y.Z` (`VERSION_COPY`
 in `.github/standard.conf`), and `standard-check` fails until it matches.
