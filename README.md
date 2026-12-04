@@ -197,9 +197,10 @@ smoke test.
 ## Architecture
 
 One image, two containers (the image's `web` and `worker` commands), one SQLite database
-in WAL mode, and the `bgutil-provider` sidecar that mints the PO tokens YouTube requires.
-The web UI is FastAPI with Jinja2 templates under uvicorn; the worker's job loop drives
-yt-dlp, the subscriptions and the organizer. Repository layout lists the modules.
+in WAL mode, and the `bgutil-provider` sidecar that mints the PO tokens YouTube requires
+for its full format list. The web UI is FastAPI with Jinja2 templates under uvicorn; the
+worker's job loop drives yt-dlp, the subscriptions and the organizer. Repository layout
+lists the modules.
 
 ## Repository layout
 

@@ -21,8 +21,8 @@ then **Report a vulnerability**. Do not open a public issue.
 
 ## Known exposure
 
-The web UI has no authentication. Run it only on a trusted network or behind an
-authenticating reverse proxy.
+The web UI has no authentication. Run it only on a trusted network, behind a reverse proxy,
+and add authentication in the proxy where needed.
 
 It does refuse requests that other web pages make through a visitor's browser:
 

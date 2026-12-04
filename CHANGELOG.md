@@ -14,6 +14,11 @@ describes.
   exposure, and a few repeated sentences are gone. Warnings stay where the reader acts. No fact
   is dropped, and the repository standard's blocks are unchanged.
   ([#61](https://github.com/Ochsyp/youtube-manager/pull/61))
+- SECURITY now says what the README says: run the web UI on a trusted network, behind a reverse
+  proxy, with authentication in the proxy where needed. It used to allow either one alone. The
+  README's Architecture says the bgutil provider's PO tokens are what YouTube requires for its
+  full format list, which matches its "Recommended" in Requirements.
+  ([#62](https://github.com/Ochsyp/youtube-manager/pull/62))
 
 ## [1.2.5] - 2026-11-28
 
