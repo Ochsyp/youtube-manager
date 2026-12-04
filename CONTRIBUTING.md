@@ -111,9 +111,9 @@ privacy rules are the `base` pack.
 The database's schema version is its `PRAGMA user_version`, and `SCHEMA_VERSION` in
 `youtube_manager/database.py` is the version a release creates and migrates to. A schema change
 adds a step to `MIGRATIONS` there, keyed by the version it brings the database to, and raises
-`SCHEMA_VERSION` to that key. At start the web UI runs each pending step in one transaction with
-the version it reaches, after the copy README's
-[Backups and restore](README.md#backups-and-restore) describes.
+`SCHEMA_VERSION` to that key. After the pre-migration copy
+([Backups and restore](README.md#backups-and-restore)), each step runs in one transaction that
+also writes the version it reaches.
 
 - A step the previous release keeps working through takes the next version in its hundred, such
   as 2 after 1, and the release can be a minor. Such a step may add a nullable column, a
@@ -123,7 +123,8 @@ the version it reaches, after the copy README's
 - Any other step takes the next hundred, such as 101 after 1: a dropped, renamed or retyped
   column, a NOT NULL column without a DDL default, a UNIQUE or CHECK constraint. Releases that
   know schema versions refuse the migrated file and older ones would misread it, so the release
-  is a major ([Versioning](#versioning)).
+  is a major, with the `### Migration (cannot be rolled back)` subsection
+  ([Versioning](#versioning)).
 - A step runs against a live file and against today's ORM. It must therefore be a no-op on a
   database it finds already done, including columns, tables and indexes that an earlier step
   already created from the ORM.
@@ -205,10 +206,10 @@ and the database.
   `### Migration (cannot be rolled back)` subsection.
 - **Minor**: new features and settings, and additive schema changes the previous minor release
   still runs on.
-- **Patch**: fixes and dependency updates, yt-dlp included. Dependabot's yt-dlp pull requests
-  become patch releases. When one raises the bgutil plugin, raise the provider image in
-  `compose.example.yaml` to the same release in that pull request; the tests fail until they
-  match.
+- **Patch**: fixes and dependency updates, yt-dlp included, so Dependabot's yt-dlp pull requests
+  become patch releases. When one raises the bgutil plugin, raise the provider image
+  in `compose.example.yaml` to the same release in that pull request; the tests fail until they
+  match. A host's provider of the same major release keeps working, with a warning in the log.
 
 `release-prepare` also sets the README's install command to `YTM_VERSION=X.Y.Z` (`VERSION_COPY`
 in `.github/standard.conf`), and `standard-check` fails until it matches.

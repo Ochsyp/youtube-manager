@@ -16,8 +16,8 @@ then **Report a vulnerability**. Do not open a public issue.
 - The SQLite database in `data/` holds download history and subscription URLs. It is
   runtime state, and `.gitignore` and `.dockerignore` keep it out of git and images.
 - Never paste tokens, keys or logs that contain them into issues, pull requests or commits.
-- If a secret is ever committed, rotate it first, then remove it from history:
-  deleting the file leaves it in earlier commits.
+- Deleting a committed secret's file leaves the secret in earlier commits; the end of
+  Automated checks says what to do.
 
 ## Known exposure
 

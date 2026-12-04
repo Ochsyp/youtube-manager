@@ -7,7 +7,7 @@ named movies and shows with NFO metadata and artwork.
 ## Who it is for
 
 People who run their own media server at home and want YouTube content in it. It runs in
-Docker on a Linux host, amd64 or arm64, and one person looks after it.
+Docker on a Linux host, and one person looks after it.
 
 ## Features
 
@@ -39,7 +39,7 @@ Docker on a Linux host, amd64 or arm64, and one person looks after it.
 
 ## Deploying
 
-Run one web container and one worker from the same image, next to a bgutil PO-token
+Run a web container and a worker from the same image, next to a bgutil PO-token
 provider. [compose.example.yaml](compose.example.yaml) is a complete example. It runs the
 release that `YTM_VERSION` names, and every Compose command for that file needs the
 variable, so keep it in an `.env` file beside the example:
@@ -57,7 +57,7 @@ docker compose -f compose.example.yaml up -d
 - **Commands.** The image has two: `web`, the default, serves the UI on port 8080, and
   `worker` runs the download worker. Arguments after either go to its process, and any
   other command runs as given. Every command runs as the `PUID`/`PGID` user, not root.
-  Both services use the SQLite database under `/app/data`, so run exactly one of each.
+  Both services use the one SQLite database, so run exactly one of each.
 - **Init.** tini is PID 1 in both containers. It passes `docker stop`'s SIGTERM on and
   reaps orphaned yt-dlp and ffmpeg processes, so neither container needs `init: true`.
 - **Volumes.** `/app/data` holds the database and its backups (Backups and restore), so
@@ -96,9 +96,9 @@ docker compose -f compose.example.yaml up -d
 | `YOUTUBE_DB_URI` | `sqlite:////app/data/youtube.db` | SQLite database URL for Python's sqlite3 driver; by default `data/youtube.db` at the repository root, which is `/app` in the image. The web UI and the worker refuse a URL for any other database or driver at start |
 | `POT_PROVIDER_URL` | unset | bgutil provider base URL passed to yt-dlp; when empty, no PO-token arguments are passed |
 | `JELLYFIN_URL`, `JELLYFIN_TOKEN` | unset | Jellyfin base URL and API key (secret); the library refresh runs only when both are set |
-| `WORKER_HEARTBEAT_PATH` | `/tmp/worker-heartbeat` | Liveness file for the worker healthcheck. The healthcheck in `compose.example.yaml` reads `/tmp/worker-heartbeat`, so change it there too |
+| `WORKER_HEARTBEAT_PATH` | `/tmp/worker-heartbeat` | Liveness file for the worker healthcheck. The healthcheck in `compose.example.yaml` reads the default path, so change it there too |
 | `YTM_DB_SNAPSHOT_TIME` | `00:30` | Worker only: the time of day, as HH:MM in UTC whatever `TZ` says, from which the worker writes the day's database snapshot (Backups and restore). Any other value is logged at ERROR and the default is used |
-| `YTM_ALLOWED_HOSTS` | unset | Web service: comma-separated host names or IPs the web UI answers to in addition to `youtube-manager`, `localhost` and `127.0.0.1`. Set it to the name the reverse proxy serves the UI under, such as `ytdl.example.test`; any other `Host` gets 400 ([host pinning](SECURITY.md#known-exposure)) |
+| `YTM_ALLOWED_HOSTS` | unset | Web service: comma-separated extra host names or IPs the web UI answers to. Set it to the name the reverse proxy serves the UI under, such as `ytdl.example.test` ([host pinning](SECURITY.md#known-exposure)) |
 | `PUID`, `PGID` | `1000` | User and group the containers run as |
 | `TZ` | | Timezone of the log timestamps |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | | Egress proxy; `NO_PROXY` must cover Jellyfin and the bgutil provider |
@@ -164,8 +164,7 @@ restore from these copies.
     -c "from youtube_manager import applog, database; applog.configure(); database.initialize_database()"
   ```
 
-  The log names the pre-migration copy, then each table's row count before and after
-  the migration: every table the database had keeps its count. No output means that
+  Check the log: every table the database had keeps its row count. No output means that
   release has no schema change for this database.
 
 ## Checking that it works
@@ -188,14 +187,12 @@ smoke test.
   ([Requirements](#requirements)).
 - **Every request gets 400.** The `Host` is not in `YTM_ALLOWED_HOSTS`, or a client
   reaches the published port directly ([host pinning](SECURITY.md#known-exposure)).
-- **Every POST gets 403.** The proxy drops the port from `Host`; in nginx use
-  `proxy_set_header Host $http_host;` ([Reverse proxy](#deploying)).
-- **Nothing is filed.** The `LIBRARY_SENTINEL` file is missing, which the worker logs at
-  ERROR at most once an hour ([Configuration](#configuration)).
+- **Every POST gets 403.** The proxy drops the port from `Host` ([Reverse proxy](#deploying)).
+- **Nothing is filed.** The `LIBRARY_SENTINEL` file is missing ([Configuration](#configuration)).
 - **A service exits at start.** The database has a schema from a later major release, or
   the volume has no room for the pre-migration copy ([Backups and restore](#backups-and-restore)).
-- **A stop is cut off.** Docker's default grace period of 10 seconds can end a large copy;
-  give the worker 60 ([Stopping](#deploying)).
+- **A stop is cut off.** The stop grace period is too short for a large copy
+  ([Stopping](#deploying)).
 
 ## Architecture
 
@@ -220,7 +217,7 @@ tests/              pytest suite and its fixtures (conftest.py)
   schemas/          each schema version as a release created it, for the migration tests
 scripts/            the image smoke test, run by ci/image-smoke
 ci/image-smoke      the image check CI and the release run on each platform
-ci/test             the test stage CI runs: the pytest suite, failing on any skip
+ci/test             the test stage CI runs: the pytest suite
 data/               SQLite database and its backups (runtime, git-ignored)
 Dockerfile          image build: base images pinned by digest, deno, the pinned packages
 entrypoint.sh       drops root to PUID/PGID and maps the web and worker commands
@@ -242,8 +239,8 @@ SECURITY.md         security policy
 
 ## Contributing
 
-Changes go through feature branches and pull requests. [CONTRIBUTING.md](CONTRIBUTING.md)
-describes the workflow, and [CHANGELOG.md](CHANGELOG.md) lists what changed.
+[CONTRIBUTING.md](CONTRIBUTING.md) describes the workflow, and [CHANGELOG.md](CHANGELOG.md)
+lists what changed.
 
 ## License
 
