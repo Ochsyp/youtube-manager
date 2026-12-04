@@ -16,8 +16,8 @@ then **Report a vulnerability**. Do not open a public issue.
 - The SQLite database in `data/` holds download history and subscription URLs. It is
   runtime state, and `.gitignore` and `.dockerignore` keep it out of git and images.
 - Never paste tokens, keys or logs that contain them into issues, pull requests or commits.
-- If a secret is ever committed, rotate it first, then remove it from history:
-  deleting the file leaves it in earlier commits.
+- Deleting a committed secret's file leaves the secret in earlier commits; the end of
+  Automated checks says what to do.
 
 ## Known exposure
 
@@ -26,22 +26,26 @@ authenticating reverse proxy.
 
 It does refuse requests that other web pages make through a visitor's browser:
 
-- Host pinning: any `Host` other than `youtube-manager`, `localhost`, `127.0.0.1` or an
-  entry of the comma-separated `YTM_ALLOWED_HOSTS` (the name the reverse proxy serves the
-  UI under) gets 400, which blocks DNS rebinding. The port is not compared.
-- A cross-origin guard on every request other than GET, HEAD and OPTIONS. It accepts a
-  `Sec-Fetch-Site` of `same-origin` or `none`, or, when the browser sends no
-  `Sec-Fetch-Site`, an `Origin` whose host and port equal `Host`. Anything else,
-  including a missing or `null` Origin, gets 403 and one WARN line in the app log.
-  Manual curl POSTs need `-H 'Origin: http://<ui-name>'`.
-- A Content-Security-Policy, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`
-  and same-origin Referrer and Cross-Origin-Resource policies on every response.
+- Host pinning: any `Host` other than `youtube-manager` (the Compose service name),
+  `localhost` and `127.0.0.1` (for healthchecks), or an entry of the comma-separated
+  `YTM_ALLOWED_HOSTS` (the name the reverse proxy serves the UI under) gets 400, which
+  blocks DNS rebinding. The port is not compared.
+- A cross-origin guard: every request other than GET, HEAD and OPTIONS must come from the
+  UI's own pages. It accepts a `Sec-Fetch-Site` of `same-origin` or `none`, or, when the
+  browser sends no `Sec-Fetch-Site`, as over plain HTTP, an `Origin` whose host and port
+  equal `Host`. Anything else, including a missing or `null` Origin, gets 403 and one WARN
+  line in the app log.
+- A Content-Security-Policy limited to the app's own origin (inline scripts and styles
+  allowed), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and same-origin
+  Referrer and Cross-Origin-Resource policies on every response.
 
-None of this stops a client on the network that sends the right headers itself. Keep
-the UI on a trusted network: publish the container's port only to the reverse proxy, and
-let the proxy admit only the clients and probes that should reach it. A client that
-reaches the port directly needs the address it uses in `YTM_ALLOWED_HOSTS`, or it gets
-400.
+None of this stops a client on the network that sends the right headers itself, so
+publish the container's port only to the reverse proxy, and let the proxy admit only the
+clients and probes that should reach it. A client that reaches the port directly needs
+the address it uses in `YTM_ALLOWED_HOSTS`, or it gets 400.
+
+The Jellyfin refresh call does not verify TLS; README, Security notes, says why and what
+that exposes.
 
 <!-- standard:begin sealed-releases -->
 ## Sealed releases
@@ -81,7 +85,7 @@ as the Release contract in `CONTRIBUTING.md` says.
   `seal/vX.Y.Z`, not the release tag.
 - Dependabot checks the exact pins in `requirements.txt` daily. yt-dlp, its solver and its
   PO-token plugin skip the seven-day wait the other packages get, because their releases follow
-  YouTube's changes. It also keeps the base image digest and deno current.
+  YouTube's changes. It also keeps deno current.
 
 <!-- standard:begin automated-checks -->
 ## Automated checks
