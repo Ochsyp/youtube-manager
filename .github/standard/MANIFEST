@@ -1,6 +1,6 @@
-# Repository standard 1.4.0. Written by tools/manifest; never edit it.
+# Repository standard 1.5.0. Written by tools/manifest; never edit it.
 # type  profile  blob-id                                   mode    path[#block[@variant]]
-standard 1.4.0
+standard 1.5.0
 file    all      0c3c9c971991b2943b468bf94d911cfb6dd984c4  100755  .githooks/commit-msg
 file    all      cc238bb39f7e3ceb481a632d18ada8a42fadafcf  100644  .githooks/lib.sh
 file    all      d5c698aa8c8da0560bb52304c8aafca57a0bf5c3  100755  .githooks/pre-commit
@@ -11,7 +11,7 @@ file    all      0cbb587f8e8aea0fff4b1e61d129f1ccf7ebaacd  100644  .githooks/rul
 file    all      4a58f0f9a3fb9ce5db8f1413e9755e402ddcddb4  100644  .githooks/rules/disk
 file    all      a34753f7f764dd463fe795f388a243da0b1fcf91  100644  .githooks/rules/vm
 file    all      1fd68eab7ce3eeb367ffab3722137032ca82bdd3  100644  .github/pull_request_template.md
-file    all      a93190523d07664dc58aecef2da8f01ae947d6e0  100644  .github/standard/README.md
+file    all      0de13a219dd87af50c484d3031f65259f6eb6ad9  100644  .github/standard/README.md
 file    all      a29ad273f519ed29d86dd3c3af12f93517b9edba  100644  .github/standard/actions.allow
 file    all      237de99e763079c5c9d02838f8ddbe7f5bbb22d2  100755  .github/standard/bin/changelog-entry
 file    all      f05880fef17a14e3da9945ff34a815ff4e1301b2  100755  .github/standard/bin/conf
@@ -28,7 +28,7 @@ file    all      be7ebfffaea37ceca710ab077b2f1a22fdffd728  100755  .github/stand
 file    all      22d07ddae5d583537c2f27d52051c5bb76d7f53f  100755  .github/standard/bin/release-verify
 file    all      9014ed95df1a083e724d091582b6a3acd24f2ec7  100755  .github/standard/bin/run-stage
 file    all      7c96f4aacb3b0d8cddd410079e9778fa9ac166b4  100755  .github/standard/bin/secret-scan
-file    all      1768e14ea0085aa29617018c12230ad76b2d310c  100755  .github/standard/bin/standard-check
+file    all      7b4e085b86bdded41a99df303c70074db80340b4  100755  .github/standard/bin/standard-check
 file    all      53af74ad905dce2574fa536b3460d303bd37139f  100755  .github/standard/tests/conf.bats
 file    all      b89d28c2dfa1f6459f51bb6605109206446ad400  100755  .github/standard/tests/hooks.bats
 file    all      5b922b9bbc0b43ce419575826a09b4324e58b74b  100644  .github/standard/tests/lib.bash
@@ -37,7 +37,7 @@ file    all      94cf502b2a142c99c4667ada680e03923768f9f6  100755  .github/stand
 file    all      1461cfbcfbd2114ac4bb0da16398dff901efc174  100755  .github/standard/tests/release-meta.bats
 file    all      ce286a83d9cbfec96e2dedd238fbe7b87d956c68  100755  .github/standard/tests/release-tools.bats
 file    all      740269bdf3d9ac8a9879f435496d613eab940b8d  100755  .github/standard/tests/secret-scan.bats
-file    all      d9451228eb2ab3bc8c37109d2c93b4ea9cbdba70  100755  .github/standard/tests/standard-check.bats
+file    all      46928e623898fb453e81cdc9a3d4d16045c63f37  100755  .github/standard/tests/standard-check.bats
 file    all      0dc7bf3a939fcbe91f4e89701b19d8374d0f9698  100755  .github/standard/tests/stub-bin/docker
 file    all      dad7a863872b9291df4d91ba0ca2a8e785ce2c6a  100755  .github/standard/tests/stub-bin/gh
 file    all      b9229271396615e2fab9ef1720eeaac20a4bb26f  100755  .github/standard/tests/stub-bin/gitleaks
@@ -50,15 +50,15 @@ file    all      4473cd6f2bab636e1d616909e3617925aed43812  100644  .shellcheckrc
 file    mit      0bb60fd869aacc0b7550e57fdc24de528cccb0c8  100644  LICENSE
 block   all      2a3c6440c39ac8ab19df09429194f307e138b027  -       .editorconfig#editorconfig
 block   all      ee7eb51cc6cb0bc0cd314d1389b502f4c0448d4a  -       .gitattributes#gitattributes
-block   all      274acae589a5bfd19c6cac4932a2d3febcef4f78  -       .github/dependabot.yml#dependabot
-block   private  0349dd094a6e2a5cd1a32da9b18e1fbcdd2c8521  -       CONTRIBUTING.md#guard-rails@private
-block   public   b31d1289edaf556408e17bd0686cfbac6c44e6d8  -       CONTRIBUTING.md#guard-rails@public
-block   release  e96b8d14b8de5f91007ba9b9fb1655b0398cc924  -       CONTRIBUTING.md#releasing
-block   seal     6f47eac354592e976ac9143feaba03c5a821b159  -       CONTRIBUTING.md#releasing@seal
-block   all      50d5eb50402dbc4587f18afd0b144a026792a095  -       CONTRIBUTING.md#standard
-block   all      7e30f1be4881d0907233e745c8f8af887489bad1  -       CONTRIBUTING.md#workflow
+block   all      c2dd27932badeafcfe63cfd36e3aaccae60a3396  -       .github/dependabot.yml#dependabot
+block   private  6885ca198cfc101bfa0dfa4898fd626490978e26  -       CONTRIBUTING.md#guard-rails@private
+block   public   c19ffcc7d3de1868028091ea14704cc6743b3d63  -       CONTRIBUTING.md#guard-rails@public
+block   release  526f26df598ff04f1ea22670e68f06e01521db94  -       CONTRIBUTING.md#releasing
+block   seal     befd9206a703ef5a9955fb22f696b379bac022a0  -       CONTRIBUTING.md#releasing@seal
+block   all      332ac0ab2ce8f0149703dc247352a6d17c35953d  -       CONTRIBUTING.md#standard
+block   all      1ee7edfd3c2263ed71de857099f82efbd2e0498b  -       CONTRIBUTING.md#workflow
 block   private  294a4f4990494de886e7c044bda468db8fa3f7d5  -       SECURITY.md#automated-checks@private
 block   public   1745eb87759fef0abe8be4b49e8de78aeab87aec  -       SECURITY.md#automated-checks@public
 block   private  c828e6428c3280d2da931787c7880ebadfd14b54  -       SECURITY.md#reporting@private
 block   public   cec24782757f5de75882626848f6ccf75c18a9cc  -       SECURITY.md#reporting@public
-block   seal     62e1a8123e81dd9242932628b0f39796e77c87f2  -       SECURITY.md#sealed-releases@seal
+block   seal     ada8803ea5d095d5309bf479d35d8bec95940ce1  -       SECURITY.md#sealed-releases@seal
