@@ -181,15 +181,19 @@ fi
 # beyond it. With SCOPE blocks (repo-standard): the blocks only. Prints the problems it finds in
 # the copies and writes the selected blocks to $3 as "blob-id entry" lines, "-" for a block that
 # must be absent. A block's seal variant (profile seal) replaces the block of its name where
-# SEAL=yes. A block that exists only as a seal variant must be absent elsewhere.
+# SEAL=yes. A block that exists only as a seal variant must be absent elsewhere. Writes to $4 the
+# paths of the copies for rule 7: every file entry but a release workflow under
+# RELEASE_KIND=legacy, which is the repository's own there, so neither rule counts it.
 manifest_rules() {
-    SCOPE=$2 VIS=$visibility LIC=$license KIND=$kind SEAL=$seal awk -v tree="$t/tree" -v blocks="$3" '
+    SCOPE=$2 VIS=$visibility LIC=$license KIND=$kind SEAL=$seal awk -v tree="$t/tree" \
+        -v blocks="$3" -v copies="$4" '
         BEGIN {
             while ((getline line < tree) > 0) {
                 split(line, f, "\t"); split(f[1], m, " ")
                 mode[f[2]] = m[1]; oid[f[2]] = m[2]
             }
             printf "" > blocks
+            printf "" > copies
             all = ENVIRON["SCOPE"] == "all"
         }
         /^#/ || /^[ \t]*$/ { next }
@@ -213,6 +217,7 @@ manifest_rules() {
                 nb++; bwant[nb] = $3; bentry[nb] = $5; bname[nb] = name; bprof[nb] = p
                 next
             }
+            if (p != "release" || ENVIRON["KIND"] != "legacy") print $5 > copies
             if (!sel) next
             if (!($5 in oid)) { print "standard-check: " $5 ": missing (the MANIFEST lists it)"; bad++; next }
             if (p == "release" && ENVIRON["KIND"] == "legacy") next
@@ -286,7 +291,7 @@ if [ "$consumer" -eq 1 ]; then
         problem ".github/standard/MANIFEST: missing"
     else
         git cat-file blob "$man" > "$t/manifest" || std_fail "cannot read the MANIFEST"
-        manifest_rules "$t/manifest" all "$t/blocks"
+        manifest_rules "$t/manifest" all "$t/blocks" "$t/copies"
         check_blocks "$t/blocks" consumer
     fi
 fi
@@ -402,7 +407,7 @@ if [ "$role" = source ]; then
         fi
         # Rules 3 and 4 for repo-standard's own documents, over the MANIFEST rebuilt from blocks/:
         # no sync writes them here, and tools/manifest rewrites them.
-        manifest_rules "$t/rebuilt" blocks "$t/own-blocks"
+        manifest_rules "$t/rebuilt" blocks "$t/own-blocks" "$t/own-copies"
         check_blocks "$t/own-blocks" source
     fi
 fi
@@ -415,39 +420,41 @@ if [ "$mode" = --ci ] && [ "${EVENT:-}" = pull_request ] && [ -n "${BASE:-}" ]; 
     same_repo=0
     [ -n "${HEAD_REPO:-}" ] && [ "${HEAD_REPO:-}" = "${REPO:-}" ] && same_repo=1
     if [ "$consumer" -eq 1 ] && [ -n "$man" ]; then
-        copy=0
-        if grep -q -x -F -e .github/standard/MANIFEST "$t/changed"; then
-            copy=1
-        elif awk -v changed="$t/changed" '
-            BEGIN { while ((getline line < changed) > 0) ch[line] = 1 }
-            $1 == "file" && ($5 in ch) { found = 1 }
-            END { exit !found }' "$t/manifest"; then
-            copy=1
-        else
-            while read -r _ entry; do
-                target=${entry%%#*}
-                block=${entry#*#}
-                block=${block%%@*}
-                grep -q -x -F -e "$target" "$t/changed" || continue
-                old=$(git rev-parse -q --verify "$mb:$target" 2> /dev/null) || {
-                    copy=1
-                    break
-                }
+        # The changed copies, as paths, and the changed blocks, as PATH#NAME.
+        : > "$t/changed-copies"
+        grep -x -F -e .github/standard/MANIFEST "$t/changed" >> "$t/changed-copies" || true
+        awk 'FNR == NR { copy[$0] = 1; next } $0 in copy' "$t/copies" "$t/changed" \
+            >> "$t/changed-copies"
+        while read -r _ entry; do
+            target=${entry%%#*}
+            block=${entry#*#}
+            block=${block%%@*}
+            grep -q -x -F -e "$target" "$t/changed" || continue
+            # A target that is new or deleted holds no block on that side (status 3).
+            s1=3
+            : > "$t/old"
+            if old=$(git rev-parse -q --verify "$mb:$target" 2> /dev/null); then
                 s1=0
                 block_of "$old" "$target" "$block" "$t/old" || s1=$?
+            fi
+            s2=3
+            : > "$t/new"
+            new=$(oid_of "$target")
+            if [ -n "$new" ]; then
                 s2=0
-                block_of "$(oid_of "$target")" "$target" "$block" "$t/new" || s2=$?
-                if [ "$s1" != "$s2" ] || ! cmp -s "$t/old" "$t/new"; then
-                    copy=1
-                    break
-                fi
-            done < "$t/blocks"
-        fi
-        if [ "$copy" -eq 1 ]; then
+                block_of "$new" "$target" "$block" "$t/new" || s2=$?
+            fi
+            [ "$s1" != "$s2" ] || ! cmp -s "$t/old" "$t/new" || continue
+            printf '%s#%s\n' "$target" "$block" >> "$t/changed-copies"
+        done < "$t/blocks"
+        if [ -s "$t/changed-copies" ]; then
+            copies=$(awk '!seen[$0]++ { printf "%s%s", n++ ? ", " : "", $0 }' "$t/changed-copies")
             case ${HEAD_REF:-} in
                 chore/standard-*) [ "$same_repo" -eq 1 ] ||
-                    problem "a copy of the standard changes on a branch of another repository" ;;
-                *) problem "a copy of the standard changes outside a chore/standard-* branch" ;;
+                    problem "a copy of the standard changes on a branch of another repository:" \
+                        "$copies" ;;
+                *) problem "a copy of the standard changes outside a chore/standard-* branch:" \
+                    "$copies" ;;
             esac
         fi
     fi

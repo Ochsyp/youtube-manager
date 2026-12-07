@@ -26,9 +26,9 @@ holds for the maintainer too.
 One pull request holds one phase or one change.
 
 Repository work happens only on a machine with the maintainer's git configuration, never in a
-hosted environment such as a codespace or a cloud workspace. That configuration turns the hooks
-on and loads the denylists for every clone of this repository's GitHub URL. A clone made from a
-local path gets no hooks, so run `git config core.hooksPath .githooks` in it right after cloning.
+hosted environment such as a codespace or a cloud workspace. Guard rails below says what that
+configuration does, and what any other clone of this repository, such as one made from a local
+path, needs.
 
 An outside contributor's pull request is reviewed in the browser and through CI. Hooks run from
 the checked-out tree with the maintainer's credentials, even during a fetch, so:
@@ -50,27 +50,32 @@ The hooks in `.githooks/` guard every commit and push:
   a merge.
 - `commit-msg` refuses such a term or hit in the message.
 - `pre-push` refuses a push to `main` or `master`, and a branch or tag name with a term or hit. It
-  refuses every tag push except a `v*` tag under `RELEASE_KIND=legacy`; otherwise release tags
-  come from publishing a release. It also refuses a term or hit in what the pushed commits bring
-  in, which covers rebase, cherry-pick and `am` too.
+  refuses every tag push except a `v*` tag under `RELEASE_KIND=legacy`. It also refuses a term or
+  hit in what the pushed commits bring in, which covers rebase, cherry-pick and `am` too.
 
 The denylists hold names that must never be committed and never leave the maintainer's machine.
 The rule packs in `.githooks/rules/` hold the patterns: private addresses, local host names, MAC
 addresses, home paths and e-mail addresses, and disk and VM identifiers where the config enables
 them. A refusal names the file, the line and the kind of finding, never the value.
 
-The maintainer's git configuration turns the hooks on for every clone of this repository's GitHub
-URL. Anywhere else, such as a clone made from a local path, turn them on once after cloning:
-`git config core.hooksPath .githooks`. Never use `--no-verify`.
+The maintainer's git configuration turns the hooks on and loads the denylists for every clone of
+this repository's GitHub URL. In any other clone of this repository, such as one made from a local
+path, the hooks are off: turn them on once, right after cloning, with
+`git config core.hooksPath .githooks`. Without the maintainer's configuration they may find no
+denylist there; then they say so and run only the rule packs. Never use `--no-verify`.
 <!-- standard:end guard-rails -->
 
 <!-- standard:begin standard -->
 ## The repository standard
 
-Files listed in `.github/standard/MANIFEST` are copies of the repository standard. Never edit
-them here: change repo-standard, release it, and sync with a `chore/standard-X.Y.Z` pull request.
-CI fails when a copy differs or changes on another branch. An exemption, an accepted finding or a
-dropped check comes in a `chore/privacy-*` pull request of its own.
+Files listed in `.github/standard/MANIFEST` are copies of the repository standard, and so is each
+block between `standard:begin` and `standard:end` markers. Never edit them here: change
+repo-standard, release it, and sync with a `chore/standard-X.Y.Z` pull request. CI fails when a
+copy or block differs, or changes on a branch other than `chore/standard-*`. A pull request that
+switches `VISIBILITY` or `SEAL`, or moves off `RELEASE_KIND=legacy`, changes blocks or copies, so
+it comes from a `chore/standard-*` branch too. A change that rule 10 in
+`.github/standard/README.md` counts as loosening, such as a switch to `RELEASE_KIND=legacy`, comes
+in a `chore/privacy-*` pull request of its own.
 
 When a private repository goes public, it does so in this order. A pull request sets
 `VISIBILITY=public`, and `tools/sync` writes the public block texts into it. The maintainer
@@ -138,9 +143,8 @@ also writes the version it reaches.
 <!-- standard:begin releasing -->
 ## Releasing
 
-GitHub Actions builds each release, and the maintainer publishes it in the browser, then seals
-it: the maintainer's own hosts install a sealed release only. Anyone else downloads and installs
-a release without a seal.
+GitHub Actions builds each release, and only the maintainer publishes it, in the browser, then
+seals it. `SECURITY.md`, Sealed releases, says what the seal is for.
 
 1. `.github/standard/bin/release-prepare` writes the release pull request `chore/release-X.Y.Z`:
    `VERSION`, the `VERSION_COPY` files, and the `CHANGELOG.md` section with its links. Its body
@@ -171,8 +175,8 @@ a release without a seal.
    ship X.Y.Z+1. To stop a sealed release, use the hold that the Release contract names, and ship
    X.Y.Z+1. For a container image, the pre-release tick also moves `latest` back.
 
-Only the maintainer publishes a release. No one creates a release tag or a seal by hand, and no
-script or automation publishes a release, or edits or deletes a published one.
+No one creates a release tag or a seal by hand, and no script or automation publishes a release,
+or edits or deletes a published one.
 <!-- standard:end releasing -->
 
 ## Release contract
@@ -188,7 +192,7 @@ script or automation publishes a release, or edits or deletes a published one.
   repository's seal itself: it installs only sealed releases of its own deployment, and those
   carry the pin. Before a reviewed change moves the pin, whoever writes that change verifies
   `seal/vX.Y.Z` against the release key, and checks that the digest it pins is the one this
-  release names. This is how the host meets the seal check in `SECURITY.md`, Sealed releases.
+  release names. This is the pinned host's seal check that `SECURITY.md`, Sealed releases, allows.
 - **The hold.** A release that is published but not yet sealed, or whose seal does not verify, is
   held: the pin stays on the last sealed release, and the host keeps running that image
   unchanged. Such a release reaches the host only after it is sealed and a new sealed release of

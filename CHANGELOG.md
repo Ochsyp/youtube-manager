@@ -19,6 +19,11 @@ describes.
   README's Architecture says the bgutil provider's PO tokens are what YouTube requires for its
   full format list, which matches its "Recommended" in Requirements.
   ([#62](https://github.com/Ochsyp/youtube-manager/pull/62))
+- Repository standard 1.5.0: the copies and blocks of this release. The sealed-releases text
+  allows a host that runs a pinned release to have the seal verified on the change that moves the
+  pin, as the Release contract says. Dependabot sets no cooldown any more, so the Python updates
+  arrive as soon as they are published, as yt-dlp's already did.
+  ([#66](https://github.com/Ochsyp/youtube-manager/pull/66))
 
 ## [1.2.5] - 2026-11-28
 
