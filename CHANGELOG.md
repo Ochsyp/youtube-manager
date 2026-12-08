@@ -25,6 +25,14 @@ describes.
   arrive as soon as they are published, as yt-dlp's already did.
   ([#66](https://github.com/Ochsyp/youtube-manager/pull/66))
 
+### Fixed
+
+- The image carries certifi 2026.11.20, the newer CA bundle that HTTPS connections are checked
+  against, and idna 3.21. Both are pinned in requirements.txt and requirements-dev.txt, and
+  Dependabot updates one file at a time, so it could not move them: its daily Python run failed
+  from 2026-11-28 on. Both files now pin the new versions, so that run can pass again until the
+  next release of either package. ([#68](https://github.com/Ochsyp/youtube-manager/pull/68))
+
 ## [1.2.5] - 2026-11-28
 
 A patch release with the fixes from the second final check. yt-dlp stays at 2026.11.23 and the
