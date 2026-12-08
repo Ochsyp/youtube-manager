@@ -7,6 +7,14 @@ describes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Dependabot can update a package that both requirements files pin, such as certifi's CA bundle
+  or idna, without its daily run failing. requirements-dev.txt is compiled on its own, no longer
+  constrained by requirements.txt, so Dependabot's one-file-at-a-time update resolves. A test
+  still fails any pull request that pins such a package at different versions in the two files.
+  The image does not change. ([#70](https://github.com/Ochsyp/youtube-manager/pull/70))
+
 ## [1.2.6] - 2026-12-08
 
 A patch release, mainly of dependency updates: a newer yt-dlp and JavaScript solver, so downloads
