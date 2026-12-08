@@ -7,8 +7,29 @@ describes.
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-08
+
+A patch release of dependency updates: a newer yt-dlp and JavaScript solver, so downloads keep
+working as YouTube changes, and a newer CA bundle, both listed below. It changes no behaviour,
+setting or schema, so nothing has to change on a host and going back to 1.2.5 needs no step. The
+bgutil plugin stays at 2.0.2, so the PO-token provider stays at 2.0.2.
+
+In the image smoke test the new yt-dlp runs only its version check and the worker's startup; no
+test downloads from YouTube, so it was not tried on a live download.
+
 ### Changed
 
+- The image ships yt-dlp 2026.12.6 instead of 2026.11.23, yt-dlp-ejs 0.9.0 instead of 0.8.0,
+  uvicorn 0.55.0 instead of 0.54.0, FastAPI 0.165.1 instead of 0.165.0, SQLAlchemy 2.1.10
+  instead of 2.1.9, opentelemetry-api 1.46.1 instead of 1.45.2 (FastAPI pulls it in),
+  charset-normalizer 3.5.3 instead of 3.5.2, and a newer build of its Python 3.13 base image.
+  The tests use httpx 0.29.0 instead of 0.28.1.
+  ([#59](https://github.com/Ochsyp/youtube-manager/pull/59),
+  [#60](https://github.com/Ochsyp/youtube-manager/pull/60),
+  [#63](https://github.com/Ochsyp/youtube-manager/pull/63),
+  [#64](https://github.com/Ochsyp/youtube-manager/pull/64),
+  [#65](https://github.com/Ochsyp/youtube-manager/pull/65),
+  [#67](https://github.com/Ochsyp/youtube-manager/pull/67))
 - README, CONTRIBUTING and SECURITY say each fact once, with a link from the other places. The
   test commands live in CONTRIBUTING's Checks, the web UI's protections in SECURITY's Known
   exposure, and a few repeated sentences are gone. Warnings stay where the reader acts. No fact
@@ -632,7 +653,8 @@ plugin refuses a provider of another major release and warns about any other dif
 - No reverse-proxy name is built in. Before deploying, set `YTM_ALLOWED_HOSTS` on the web service
   to the name the proxy serves the UI under, or every request through the proxy gets 400.
 
-[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.5...HEAD
+[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.6...HEAD
+[1.2.6]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.5...v1.2.6
 [1.2.5]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.4...v1.2.5
 [1.2.4]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.2...v1.2.3
