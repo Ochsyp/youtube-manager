@@ -177,7 +177,9 @@ def test_compiled_requirements_carry_hashes(name):
 
 
 # requirements-dev.txt pins everything the tests pull in, each exactly, and a package both files
-# pin has the same version in both, so CI installs them together without a conflict.
+# pin has the same version in both, so CI installs them together without a conflict. The dev file
+# is compiled on its own, without a constraint on requirements.txt, so this test is what keeps
+# the two in step, also on a Dependabot pull request that moves only one of them.
 def test_dev_requirements_pin_everything_like_the_image():
     lines = requirement_lines('requirements-dev.txt')
     assert lines and [line for line in lines if not PINNED_REQUIREMENT.fullmatch(line)] == []
