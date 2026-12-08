@@ -9,8 +9,8 @@ describes.
 
 ## [1.2.6] - 2026-12-08
 
-A patch release of dependency updates: a newer yt-dlp and JavaScript solver, so downloads keep
-working as YouTube changes, and a newer CA bundle, both listed below. It changes no behaviour,
+A patch release, mainly of dependency updates: a newer yt-dlp and JavaScript solver, so downloads
+keep working as YouTube changes, and a newer CA bundle, both listed below. It changes no behaviour,
 setting or schema, so nothing has to change on a host and going back to 1.2.5 needs no step. The
 bgutil plugin stays at 2.0.2, so the PO-token provider stays at 2.0.2.
 
