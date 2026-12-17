@@ -98,12 +98,16 @@ def touch_all(*paths: Path) -> None:
         path.write_text('x', encoding='utf-8')
 
 
-# Final files go to staging and intermediates to its .incomplete folder, through -P. The template
-# itself stays relative: an absolute -o would make yt-dlp ignore both -P paths.
+# Final files go to staging and intermediates to its .incomplete folder, through -P, after the
+# fields the template cuts. The template itself stays relative: an absolute -o would make yt-dlp
+# ignore both -P paths.
 def test_output_args_use_home_temp_and_relative_template():
     for template in (worker.OUTPUT_TEMPLATE_FLAT, worker.OUTPUT_TEMPLATE_CHANNEL):
         args = worker.ytdlp_output_args(template)
-        assert args == ['-P', f'home:{DOWNLOAD_PATH}', '-P', f'temp:{STAGING_TEMP}', '-o', template]
+        assert args == [
+            *worker.FILENAME_FIELDS,
+            '-P', f'home:{DOWNLOAD_PATH}', '-P', f'temp:{STAGING_TEMP}', '-o', template,
+        ]
         assert not Path(args[-1]).is_absolute()
     assert STAGING_TEMP == DOWNLOAD_PATH / '.incomplete'
 
@@ -334,29 +338,39 @@ def test_long_title_downloads_under_a_cut_name(fake_ytdlp, db, make_job, library
     assert final.with_name(final.stem + '.info.json').exists()
 
 
-# The real yt-dlp cuts at the byte limit without splitting a character, and keeps every name it
-# writes for such a title, intermediates and fragments included, well under 255 bytes.
+# The real yt-dlp keeps every name it writes, fragments included, well under the 255 bytes a name
+# holds, and cuts at a whole character. That holds for a CJK title, and for one full of characters
+# such as "/" or ":", which yt-dlp replaces with three-byte lookalikes. The title itself, which
+# the .info.json keeps for the organizer, stays as it was.
 @pytest.mark.parametrize('template', [worker.OUTPUT_TEMPLATE_FLAT, worker.OUTPUT_TEMPLATE_CHANNEL])
-def test_templates_keep_every_name_under_the_limit(template):
-    from yt_dlp import YoutubeDL
+@pytest.mark.parametrize('title', [LONG_TITLE, 'a/b:c|' * 60, '/' * 200])
+def test_templates_keep_every_name_under_the_limit(template, title):
+    import yt_dlp
 
-    info = {'id': VIDEO_ID, 'title': LONG_TITLE, 'uploader': '频道' * 60, 'ext': 'mp4'}
-    name = YoutubeDL({'outtmpl': {'default': template}}).prepare_filename(info)
-    for part in Path(name).parts:
-        assert len(part.encode('utf-8')) <= 150 + 14 + len('.mp4')
-        part.encode('utf-8').decode('utf-8')
-    longest = Path(name).name + '.f137.mp4.part-Frag12345.part'
+    info = {'id': VIDEO_ID, 'title': title, 'uploader': '频道/' * 60, 'ext': 'mp4'}
+    options = yt_dlp.parse_options(['--quiet', *worker.ytdlp_output_args(template)]).ydl_opts
+    with yt_dlp.YoutubeDL(options) as ydl:
+        processed, _ = ydl.pre_process(dict(info))
+        name = Path(ydl.prepare_filename(processed)).relative_to(DOWNLOAD_PATH)
+
+    assert processed['title'] == title
+    assert name.name.endswith(f' [{VIDEO_ID}].mp4')
+    for part in name.parts:
+        assert len(part.encode('utf-8')) <= 150 + len(f' [{VIDEO_ID}].mp4')
+    longest = name.name + '.f137.mp4.part-Frag12345.part'
     assert len(longest.encode('utf-8')) < 255
 
 
 # Two titles that differ only after the cut still give two names, kept apart by the id.
 def test_titles_equal_up_to_the_cut_stay_apart():
-    from yt_dlp import YoutubeDL
+    import yt_dlp
 
+    options = yt_dlp.parse_options(['--quiet', *worker.ytdlp_output_args(worker.OUTPUT_TEMPLATE_FLAT)]).ydl_opts
     names = set()
-    for video_id, ending in ((VIDEO_ID, 'one'), (OTHER_ID, 'two')):
-        info = {'id': video_id, 'title': 'a' * 150 + ending, 'ext': 'mp4'}
-        names.add(YoutubeDL({'outtmpl': {'default': worker.OUTPUT_TEMPLATE_FLAT}}).prepare_filename(info))
+    with yt_dlp.YoutubeDL(options) as ydl:
+        for video_id, ending in ((VIDEO_ID, 'one'), (OTHER_ID, 'two')):
+            info, _ = ydl.pre_process({'id': video_id, 'title': 'a' * 150 + ending, 'ext': 'mp4'})
+            names.add(ydl.prepare_filename(info))
     assert len(names) == 2
 
 
