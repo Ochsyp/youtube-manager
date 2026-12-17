@@ -26,26 +26,35 @@ and add authentication in the proxy where needed.
 
 It does refuse requests that other web pages make through a visitor's browser:
 
-- Host pinning: any `Host` other than `youtube-manager` (the Compose service name),
-  `localhost` and `127.0.0.1` (for healthchecks), or an entry of the comma-separated
-  `YTM_ALLOWED_HOSTS` (the name the reverse proxy serves the UI under) gets 400, which
-  blocks DNS rebinding. The port is not compared.
-- A cross-origin guard: every request other than GET, HEAD and OPTIONS must come from the
-  UI's own pages. It accepts a `Sec-Fetch-Site` of `same-origin` or `none`, or, when the
-  browser sends no `Sec-Fetch-Site`, as over plain HTTP, an `Origin` whose host and port
-  equal `Host`. Anything else, including a missing or `null` Origin, gets 403 and one WARN
-  line in the app log.
-- A Content-Security-Policy limited to the app's own origin (inline scripts and styles
-  allowed), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and same-origin
-  Referrer and Cross-Origin-Resource policies on every response.
+- **Host pinning** blocks DNS rebinding. A request gets 400 unless its `Host` is one of:
+  - `youtube-manager`, the Compose service name;
+  - `localhost` or `127.0.0.1`, for healthchecks;
+  - an entry of the comma-separated `YTM_ALLOWED_HOSTS`, the name the reverse proxy serves the UI
+    under.
 
-None of this stops a client on the network that sends the right headers itself, so
-publish the container's port only to the reverse proxy, and let the proxy admit only the
-clients and probes that should reach it. A client that reaches the port directly needs
-the address it uses in `YTM_ALLOWED_HOSTS`, or it gets 400.
+  The port is not compared.
+- **A cross-origin guard:** every request other than GET, HEAD and OPTIONS must come from the
+  UI's own pages. It accepts:
+  - a `Sec-Fetch-Site` of `same-origin` or `none`;
+  - when the browser sends no `Sec-Fetch-Site`, as over plain HTTP, an `Origin` whose host and
+    port equal `Host`.
 
-The Jellyfin refresh call does not verify TLS; README, Security notes, says why and what
-that exposes.
+  Anything else, including a missing or `null` Origin, gets 403 and one WARN line in the app log.
+- **Headers on every response:** a Content-Security-Policy limited to the app's own origin
+  (inline scripts and styles allowed), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+  and same-origin Referrer and Cross-Origin-Resource policies.
+
+None of this stops a client on the network that sends the right headers itself. So:
+
+- publish the container's port only to the reverse proxy;
+- let the proxy admit only the clients and probes that should reach it.
+
+A client that reaches the port directly gets 400 unless `YTM_ALLOWED_HOSTS` lists the address it
+uses.
+
+The Jellyfin refresh call does not verify TLS, so that a self-signed Jellyfin certificate on an
+internal network works. The API key is therefore sent without verifying the server, and urllib3's
+`InsecureRequestWarning` is silenced process-wide.
 
 <!-- standard:begin sealed-releases -->
 ## Sealed releases
