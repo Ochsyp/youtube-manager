@@ -1058,7 +1058,7 @@ def remove_downloaded_files(job: Download) -> None:
 STAGING_SIDECAR_SUFFIXES = ('.info.json', '.description', '.jpg', '.jpeg', '.png', '.webp')
 
 
-# Delete what a stopped download of `job` left in staging: files under STAGING_TEMP tagged '[<id>]',
+# Delete what a stopped or finished download of `job` left in staging: files under STAGING_TEMP tagged '[<id>]',
 # plus that id's partials, format fragments and sidecars in staging folders without finished media
 # for it. Opens its own read-only session. Does nothing without a valid id, or while another active
 # row shares the id and may still resume the files.

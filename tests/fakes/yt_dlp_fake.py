@@ -43,8 +43,8 @@ VALUE_OPTIONS = {
     '-P', '--paths', '-o', '--output', '--extractor-args', '--convert-thumbnails', '--proxy',
 }
 
-# An output-template field, "%(title)s".
-TEMPLATE_FIELD = re.compile(r'%\((\w+)\)s')
+# An output-template field, "%(title)s", or one cut to N bytes, "%(title).150B".
+TEMPLATE_FIELD = re.compile(r'%\((\w+)\)(?:s|\.(\d+)B)')
 
 
 # The video's info dictionary: the id comes from the URL, the title from YTDLP_FAKE_TITLE.
@@ -59,9 +59,16 @@ def video_info(url: str) -> dict:
     }
 
 
-# Fill an output template from `info`, writing NA for a missing field as yt-dlp does.
+# Fill an output template from `info`, writing NA for a missing field as yt-dlp does. A field
+# with .NB is cut to N bytes of UTF-8 at a whole character, as yt-dlp cuts it.
 def render(template: str, info: dict) -> str:
-    return TEMPLATE_FIELD.sub(lambda match: str(info.get(match.group(1), 'NA')), template)
+    def field(match: re.Match) -> str:
+        value = str(info.get(match.group(1), 'NA'))
+        if match.group(2):
+            value = value.encode('utf-8')[:int(match.group(2))].decode('utf-8', 'ignore')
+        return value
+
+    return TEMPLATE_FIELD.sub(field, template)
 
 
 # Split argv into options and the URL. -P values accumulate by type ('home' unless prefixed), and

@@ -142,8 +142,12 @@ BULKY_METADATA_KEYS = (
 
 # Only channel downloads get a per-uploader subfolder in staging; playlist episodes and
 # standalone videos stay flat, since the organizer builds its own structure for those.
-OUTPUT_TEMPLATE_CHANNEL = '%(uploader)s/%(title)s [%(id)s].%(ext)s'
-OUTPUT_TEMPLATE_FLAT = '%(title)s [%(id)s].%(ext)s'
+# .150B and .100B cut the title and uploader to that many bytes, at a whole character: a name
+# holds 255 bytes, and 80 CJK characters plus " [id].f137.mp4.part" would pass it. With 150, the
+# longest intermediate, a fragment "....f137.mp4.part-Frag12345.part", stays near 200. The id
+# keeps two titles that differ only after the cut apart.
+OUTPUT_TEMPLATE_CHANNEL = '%(uploader).100B/%(title).150B [%(id)s].%(ext)s'
+OUTPUT_TEMPLATE_FLAT = '%(title).150B [%(id)s].%(ext)s'
 
 # Timeout for synchronous yt-dlp metadata/filename lookups. Without one a stalled connection
 # blocks the single-threaded loop indefinitely, with no chance for a cancel to be noticed.
@@ -2824,7 +2828,7 @@ def finalize_after_download(job: Download) -> None:
         log_error('Organizer run failed', exc)
 
 
-# Remove what a download left in staging when it was cancelled or given up on; see
+# Remove what a download left in staging when it was cancelled, given up on or finished; see
 # organizer.remove_staging_leftovers(). A failure is logged at WARN and swallowed, so it never
 # turns the cancel into a failed job or stops a give-up.
 def remove_cancelled_leftovers(job: Download) -> None:
@@ -2935,6 +2939,10 @@ def download_video(job: Download) -> None:
             media_path = find_downloaded_video_file(job, expected_path)
         if media_path:
             record_completed_download(job, media_path)
+            # yt-dlp moved what it finished out of .incomplete, so what is still tagged with the
+            # id there is from an earlier attempt, such as a partial under the name a release with
+            # another output template gave it. Nothing resumes it any more.
+            remove_cancelled_leftovers(job)
         else:
             # Completing with no file leaves a row the organizer skips forever and auto-retry
             # never revisits.
