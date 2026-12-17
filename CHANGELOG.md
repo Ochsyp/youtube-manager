@@ -7,6 +7,11 @@ describes.
 
 ## [Unreleased]
 
+### Changed
+
+- The README has a short repository layout, and CONTRIBUTING no longer has the long one.
+  ([#82](https://github.com/Ochsyp/youtube-manager/pull/82))
+
 ## [1.2.7] - 2026-12-17
 
 A patch release: videos with very long titles now download, and yt-dlp is newer, so downloads

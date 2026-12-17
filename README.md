@@ -151,6 +151,22 @@ warning in step 1 applies. To try an update on a copy of the database first, see
 | A service exits at start | the database has a schema from a later major release, or the volume has no room for the pre-migration copy | [Migrations](docs/backups.md#before-a-migration) |
 | A stop is cut off | the stop grace period is too short for a large copy | [Stopping](docs/deployment.md#retries-and-stops) |
 
+## Repository layout
+
+Each module and script says what it does in its first lines.
+
+```text
+youtube_manager/      the app: web UI (app.py), worker, organizer, database, templates/
+tests/                the pytest suite; schemas/ holds each schema version for the migration tests
+ci/, scripts/         what CI runs: the test stage and the image smoke test
+docs/                 deployment, backups and the writing rules
+.github/              CI and release workflows, Dependabot, the repository standard's tools
+.githooks/            the hooks: no commit to main, no private data
+data/                 the SQLite database and its backups, at run time only (git-ignored)
+entrypoint.sh         drops root to PUID/PGID and starts the web UI or the worker
+requirements*.in      the direct dependencies; the .txt files pin them with hashes
+```
+
 ## Where the details are
 
 - [docs/deployment.md](docs/deployment.md): how the parts fit, the volumes, the reverse proxy,
@@ -160,7 +176,7 @@ warning in step 1 applies. To try an update on a copy of the database first, see
 - [SECURITY.md](SECURITY.md): how to report a problem, and what the UI refuses.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.
 - [CONTRIBUTING.md](https://github.com/Ochsyp/youtube-manager/blob/main/CONTRIBUTING.md): tests,
-  building from a checkout, the repository layout and the release workflow.
+  building from a checkout and the release workflow.
 
 ## Licence
 
