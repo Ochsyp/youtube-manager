@@ -11,13 +11,13 @@ describes.
 
 - Repository standard 2.2.1: the copies and blocks of this release.
   ([#77](https://github.com/Ochsyp/youtube-manager/pull/77))
+- The documents are shorter and easier to follow. Deployment, and backups with migrations, have
+  their own pages under docs/. ([#78](https://github.com/Ochsyp/youtube-manager/pull/78))
 
 ### Fixed
 
-- Dependabot can update a package that both requirements files pin, such as certifi's CA bundle
-  or idna, without its daily run failing. requirements-dev.txt is compiled on its own, no longer
-  constrained by requirements.txt, so Dependabot's one-file-at-a-time update resolves. A test
-  still fails any pull request that pins such a package at different versions in the two files.
+- Dependabot can update a package that both requirements files pin, such as certifi or idna:
+  requirements-dev.txt is compiled on its own. A test still fails differing pins in the two files.
   The image does not change. ([#70](https://github.com/Ochsyp/youtube-manager/pull/70))
 
 ## [1.2.6] - 2026-12-08
