@@ -7,8 +7,29 @@ describes.
 
 ## [Unreleased]
 
+## [1.2.7] - 2026-12-17
+
+A patch release: videos with very long titles now download, and yt-dlp is newer, so downloads
+keep working as YouTube changes. It changes no setting, volume or schema, so nothing has to change
+on a host and going back to 1.2.6 needs no step. The bgutil plugin stays at 2.0.2, so the PO-token
+provider stays at 2.0.2; `compose.example.yaml` now pins it by digest as well, which a host's copy
+may take over.
+
+A job that gave up on a long title before this release stays failed: click Retry on it once.
+
+In the image smoke test the new yt-dlp runs only its version check and the worker's startup; no
+test downloads from YouTube, so it was not tried on a live download.
+
 ### Changed
 
+- The image ships yt-dlp 2026.12.12 instead of 2026.12.6, FastAPI 0.168.0 instead of 0.165.1,
+  uvicorn 0.56.0 instead of 0.55.0, idna 3.22 instead of 3.21, and deno 2.9.9 instead of 2.9.8.
+  ([#71](https://github.com/Ochsyp/youtube-manager/pull/71),
+  [#72](https://github.com/Ochsyp/youtube-manager/pull/72),
+  [#73](https://github.com/Ochsyp/youtube-manager/pull/73),
+  [#74](https://github.com/Ochsyp/youtube-manager/pull/74),
+  [#75](https://github.com/Ochsyp/youtube-manager/pull/75),
+  [#76](https://github.com/Ochsyp/youtube-manager/pull/76))
 - Repository standard 2.2.1: the copies and blocks of this release.
   ([#77](https://github.com/Ochsyp/youtube-manager/pull/77))
 - The documents are shorter and easier to follow; deployment and backups have pages under docs/.
@@ -675,7 +696,8 @@ plugin refuses a provider of another major release and warns about any other dif
 - No reverse-proxy name is built in. Before deploying, set `YTM_ALLOWED_HOSTS` on the web service
   to the name the proxy serves the UI under, or every request through the proxy gets 400.
 
-[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.6...HEAD
+[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.7...HEAD
+[1.2.7]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.6...v1.2.7
 [1.2.6]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.5...v1.2.6
 [1.2.5]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.4...v1.2.5
 [1.2.4]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.3...v1.2.4
