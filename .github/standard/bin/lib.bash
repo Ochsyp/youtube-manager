@@ -14,9 +14,20 @@
 #   version_lt A B        true when version A is lower than version B, both X.Y.Z
 #   check_sums DIR        true when DIR/SHA256SUMS lists exactly the other files of DIR and
 #                         matches them; else false after an error that names the problem
-#   extract ARCHIVE PATH  print the member PATH of a .zip or .tar.gz ARCHIVE
+#   check_version_file FILE X.Y.Z
+#                         true when FILE holds the bytes X.Y.Z, then at most one CR and one
+#                         newline; else false after an error that names the problem and
+#                         speaks of VERSION in the archive
+#   extract ARCHIVE PATH  print the member PATH of a .zip or .tar.gz ARCHIVE; status 1 without a
+#                         word when ARCHIVE reads but holds no PATH, status 2 after an error
+#                         "cannot read ARCHIVE: REASON" when it cannot be read
+#   zip_reader            print what extract reads a zip with: unzip, or where there is none, as
+#                         in Git Bash since 2026, the path of Windows' own tar.exe; false when
+#                         there is neither
 #   json_value FILE KEY   print the value of KEY in a release JSON file with one key per line,
 #                         without its quotes; false unless KEY is there exactly once
+#   default_branch REMOTE print the ref of REMOTE's default branch: its HEAD as a clone records
+#                         it, else main, else master; false when it has none of them
 # TOOL is the name of the script that sources this file. The tools run from the top of the
 # repository, where ci/ lives.
 
@@ -95,12 +106,86 @@ check_sums() {
     fi
 }
 
-# tar reads the archive on stdin, so it never takes a path with a colon for a remote tape host.
+check_version_file() {
+    local got
+    # The bytes as they are, so a blank line after the version counts as a second line.
+    got=$(head -c 1024 "$1"; printf x)
+    got=${got%x}
+    got=${got%$'\n'}
+    got=${got%$'\r'}
+    if [[ $got == *[$'\r\n']* ]]; then
+        error "VERSION in the archive holds more than one line"
+        return 1
+    fi
+    if [[ $got != "$2" ]]; then
+        # Shown short and harmless: the text goes into an Actions annotation.
+        got=${got//[^0-9A-Za-z.-]/?}
+        got=${got:0:40}
+        error "VERSION in the archive says ${got:-nothing}, not $2"
+        return 1
+    fi
+}
+
+zip_reader() {
+    local root=${SYSTEMROOT:-${SystemRoot:-}}
+    if command -v unzip > /dev/null 2>&1; then
+        printf 'unzip\n'
+    elif on_windows && [[ -n $root ]] && root=$(cygpath -u "$root") && [[ -f $root/System32/tar.exe ]]; then
+        printf '%s\n' "$root/System32/tar.exe"
+    else
+        return 1
+    fi
+}
+
 extract() {
-    case $1 in
-        *.zip) unzip -p "$1" "$2" ;;
-        *) tar -xzOf - "$2" < "$1" ;;
+    local archive=$1 member=$2 reader="" pattern err reason status=0
+    local -a command
+    if [[ ! -f $archive || ! -r $archive ]]; then
+        error "cannot read ${archive##*/}: it is no file that can be read"
+        return 2
+    fi
+    case $archive in
+        *.zip)
+            if ! reader=$(zip_reader); then
+                error "cannot read ${archive##*/}: this host has neither unzip nor Windows' tar.exe"
+                return 2
+            fi
+            if [[ $reader == unzip ]]; then
+                # unzip takes the name as a pattern; [c] keeps each [, * and ? literal.
+                pattern=${member//\[/[[]}
+                pattern=${pattern//\*/[*]}
+                pattern=${pattern//\?/[?]}
+                command=(unzip -p "$archive" "$pattern")
+            else
+                # Windows' bsdtar by its full path, since the tar that Git Bash finds first is
+                # GNU tar, which reads no zip; it gets the archive's Windows path.
+                command=("$reader" -xOf "$(win_path "$archive")" "$member")
+            fi
+            ;;
+        # tar reads the archive on stdin, so it never takes a path with a colon for a remote tape
+        # host. Its messages in English, since the missing member is told by one; unzip keeps the
+        # locale, or it matches no UTF-8 name.
+        *) command=(env LC_ALL=C tar -xzOf - "$member") ;;
     esac
+    # The member goes to stdout as it comes; the messages are kept, so that a member printed
+    # with a warning, such as a wrong CRC-32, still fails. MSYS2_ARG_CONV_EXCL keeps Git Bash
+    # from rewriting the name for tar.exe.
+    { err=$(MSYS2_ARG_CONV_EXCL='*' "${command[@]}" 2>&1 >&3 < "$archive") || status=$?; } 3>&1
+    err=${err//$'\r'/}
+    if (( status == 0 )) && [[ -z $err ]]; then
+        return 0
+    fi
+    # No such member: unzip ends with 11, and each tar says "Not found in archive", then that it
+    # fails for that. tar.exe may name itself with a drive letter, so no line is anchored there.
+    # tar.exe also reads the name as a pattern; release names hold no [, * or ?.
+    if (( status != 0 )) && [[ $reader != unzip || $status -eq 11 ]] && ! grep -q -v -E \
+        ': Not found in archive$|: (Exiting with failure status|Error exit delayed) |^caution: filename not matched: ' \
+        <<< "$err"; then
+        return 1
+    fi
+    reason=$(grep -m 1 . <<< "$err" || :)
+    error "cannot read ${archive##*/}: ${reason:-it ended with status $status}"
+    return 2
 }
 
 json_value() {
@@ -128,4 +213,16 @@ run_hook() {
         TEMP=$temp TMP=$temp "${POWERSHELL:-powershell.exe}" -NoProfile -ExecutionPolicy Bypass \
             -File "$(win_path "ci/$name.ps1")" "$@" || return
     fi
+}
+
+default_branch() {
+    local ref
+    for ref in "$(git symbolic-ref --quiet "refs/remotes/$1/HEAD" 2> /dev/null || true)" \
+        "refs/remotes/$1/main" "refs/remotes/$1/master"; do
+        if [[ -n $ref ]] && git rev-parse --verify --quiet "$ref^{commit}" > /dev/null; then
+            printf '%s\n' "$ref"
+            return 0
+        fi
+    done
+    return 1
 }

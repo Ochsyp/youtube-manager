@@ -64,6 +64,68 @@ shell_files() {
     [ "$status" -eq 0 ] || { shellcheck_code_counts >&2; printf '%s\n' "$output" >&2; return 1; }
 }
 
+@test "a ShellCheck on PATH other than the pinned one gets a note that says how to get the pinned one" {
+    local pinned note=$BATS_TEST_TMPDIR/note
+    pinned=$(sed -n 's/^readonly SHELLCHECK_VERSION=//p' "$REPO_ROOT/.github/standard/bin/install-tools")
+    [ -n "$pinned" ]
+    stub_init
+    mkstub shellcheck <<< 'printf "ShellCheck - shell script analysis tool\nversion: 0.1.0\n"'
+    PATH="$STUB_BIN:$PATH" shellcheck_version_note 3> "$note"
+    [ "$(cat "$note")" = "# ShellCheck 0.1.0 is on PATH, but the standard's CI runs $pinned; on Linux x86_64 run PATH=\$(.github/standard/bin/install-tools shellcheck):\$PATH first" ] ||
+        { cat "$note" >&2; return 1; }
+    # The Windows build ends its lines in CR.
+    mkstub shellcheck <<< "printf 'version: %s\\r\\n' '$pinned'"
+    PATH="$STUB_BIN:$PATH" shellcheck_version_note 3> "$note"
+    [ ! -s "$note" ] || { cat "$note" >&2; return 1; }
+    # A closed fd 3 loses the note, never the test.
+    mkstub shellcheck <<< 'printf "version: 0.1.0\n"'
+    PATH="$STUB_BIN:$PATH" shellcheck_version_note 3>&- 2> /dev/null
+}
+
+# grep -q, -m and -L stop reading at their answer, so the writer before them can die of SIGPIPE,
+# and pipefail then turns a match into a failure (ShellCheck 0.12.0's SC2337). The standard's
+# bash tools (bin/, lib.bash included, which runs under its callers' pipefail) and its tests that
+# set pipefail match from a variable or a herestring instead. The check reads the options before
+# the pattern only. A repository's own ci/ scripts are its own business, so it leaves them out.
+@test "no bash tool of the standard, nor a test that sets pipefail, pipes into grep -q, -m or -L" {
+    local shell path line checked=0
+    local -a found=()
+    while read -r shell path; do
+        [[ $shell == bash && $path == .github/standard/* ]] || continue
+        [[ $path == .github/standard/bin/* ]] ||
+            grep -q -E '^[[:space:]]*set [^#]*pipefail' "$REPO_ROOT/$path" || continue
+        checked=$((checked + 1))
+        while IFS= read -r line; do
+            found+=("$path:$line")
+        done < <(tr -d '\r' < "$REPO_ROOT/$path" | awk '
+            # A line that ends in a pipe continues on the next one; || and |& are no pipe here.
+            /^[[:space:]]*#/ && carry == "" { next }
+            {
+                text = $0
+                gsub(/\|\|/, " OR ", text)
+                gsub(/\|&/, "|", text)
+                if (carry != "") text = carry " " text; else start = NR
+                if (text ~ /\|[[:space:]]*\\?[[:space:]]*$/) { sub(/\\[[:space:]]*$/, "", text); carry = text; next }
+                carry = ""
+                n = split(text, part, /\|[[:space:]]*/)
+                for (i = 2; i <= n; i++) {
+                    cmd = part[i]
+                    sub(/^command[[:space:]]+/, "", cmd)
+                    if (cmd !~ /^([^[:space:]]*\/)?grep([[:space:]]|$)/) continue
+                    m = split(cmd, word, /[[:space:]]+/)
+                    for (j = 2; j <= m; j++) {
+                        if (word[j] !~ /^-/ || word[j] == "-e" || word[j] == "--") break
+                        if (word[j] ~ /^-[A-Za-z]*[qmL]/ || word[j] ~ /^--(quiet|silent|max-count|files-without-match)/) {
+                            print start; break
+                        }
+                    }
+                }
+            }')
+    done < <(shell_files)
+    (( checked >= 5 ))
+    (( ${#found[@]} == 0 )) || { printf 'pipes into grep -q, -m or -L: %s\n' "${found[@]}" >&2; return 1; }
+}
+
 @test "git stores files with a shebang and .bats files as 100755, the others as 100644" {
     local mode path want first
     while read -r mode _ _ path; do
@@ -103,28 +165,69 @@ shell_files() {
     [ "$status" -eq 1 ]
 }
 
-# Print "FILE: REFERENCE" for each image reference without @sha256: in the files given: a FROM
-# line, an image: key, a docker:// reference, and an image= option such as buildx's driver-opts.
-# References built from expressions or variables are left to the rules that build them.
+# Print "FILE:LINE: REFERENCE" for each image reference without @sha256: in the files given, FILE
+# as given: a FROM line, an image: key, a docker:// reference, and an image= option such as
+# buildx's driver-opts. FROM counts in capitals, as prose says "from", and in any case in a file
+# named Dockerfile, where Docker reads both. A FROM line may name "scratch" or an earlier stage of
+# its file, and skips options such as --platform. A reference built from a workflow expression is
+# left to the rule that builds it; one built from a Dockerfile ARG is found, as its default cannot
+# be read here.
 unpinned_images() {
-    local path line
+    local path
     for path in "$@"; do
-        while IFS= read -r line; do
-            [[ $line == *@sha256:* ]] || printf '%s: %s\n' "${path##*/}" "$line"
-        done < <(grep -E -o '(^[[:space:]]*FROM[[:space:]]+[^[:space:]]+|image:[[:space:]]+[^[:space:]]+|image=[A-Za-z0-9][A-Za-z0-9._/-]*[:/][^[:space:],$]+|docker://[^[:space:]]+)' \
-            "$path" | grep -v -E '\$\{\{|^[[:space:]]*FROM[[:space:]]+scratch$' || true)
+        awk -v file="$path" -v dockerfile="$([[ ${path##*/} == Dockerfile* ]] && echo 1)" '
+            { line = $0; sub(/\r$/, "", line) }
+            line ~ /^[ \t]*FROM[ \t]/ || (dockerfile && toupper(line) ~ /^[ \t]*FROM[ \t]/) {
+                n = split(line, w, /[ \t]+/)
+                i = (w[1] == "") ? 2 : 1
+                for (i++; i <= n && w[i] ~ /^--/; i++) ;
+                ref = w[i]
+                if (i + 2 <= n && toupper(w[i + 1]) == "AS") stage[tolower(w[i + 2])] = 1
+                if (ref == "" || ref ~ /@sha256:|\$\{\{/ || tolower(ref) == "scratch" || (tolower(ref) in stage)) next
+                print file ":" FNR ": FROM " ref
+                next
+            }
+            {
+                r = line
+                while (match(r, /image:[ \t]+[^ \t]+|image=[A-Za-z0-9][A-Za-z0-9._\/-]*[:\/][^ \t,$]+|docker:\/\/[^ \t]+/)) {
+                    ref = substr(r, RSTART, RLENGTH)
+                    r = substr(r, RSTART + RLENGTH)
+                    if (ref !~ /@sha256:|\$\{\{/) print file ":" FNR ": " ref
+                }
+            }' "$path"
     done
 }
 
-@test "every image reference in ci/ and .github/ carries @sha256:" {
+# The files whose image references must be pinned, relative to the repository $1: ci/, .github/
+# without the standard's test fixtures, and a root Dockerfile, which the image kind builds.
+image_files() {
+    git -C "$1" ls-files -- ci .github Dockerfile ':!.github/standard/tests'
+}
+
+@test "every image reference in ci/, .github/ and a root Dockerfile carries @sha256:" {
     local -a files=()
     local path
     while IFS= read -r path; do
-        files+=("$REPO_ROOT/$path")
-    done < <(git -C "$REPO_ROOT" ls-files -- ci .github ':!.github/standard/tests')
+        files+=("$path")
+    done < <(image_files "$REPO_ROOT")
     (( ${#files[@]} > 0 ))
+    # From the root, so that each finding names the file as the repository does.
+    cd "$REPO_ROOT"
     run unpinned_images "${files[@]}"
-    [ -z "$output" ] || { printf 'an image without @sha256: %s\n' "$output" >&2; return 1; }
+    [ -z "$output" ] || {
+        printf '%s\n' "$output" | sed 's/$/: an image without its sha256 digest; pin it as NAME:TAG@sha256:DIGEST/' >&2
+        return 1
+    }
+}
+
+@test "a root Dockerfile is among the files whose images must be pinned" {
+    local repo=$BATS_TEST_TMPDIR/repo
+    git init -q "$repo"
+    mkdir -p "$repo/ci" "$repo/sub"
+    printf 'FROM debian:13\n' | tee "$repo/Dockerfile" "$repo/ci/Dockerfile" > "$repo/sub/Dockerfile"
+    git -C "$repo" add -A
+    run image_files "$repo"
+    [ "$output" = $'Dockerfile\nci/Dockerfile' ] || { printf '%s\n' "$output" >&2; return 1; }
 }
 
 @test "an image reference without @sha256: is found in each form, an image= option included" {
@@ -134,7 +237,21 @@ unpinned_images() {
         '          driver-opts: image=moby/buildkit:v0.34.1@sha256:0123' > "$BATS_TEST_TMPDIR/pins.yml"
     run unpinned_images "$BATS_TEST_TMPDIR/pins.yml"
     [ "${#lines[@]}" -eq 4 ] || { printf '%s\n' "$output" >&2; return 1; }
-    [[ ${lines[3]} == *"image=moby/buildkit:v0.34.1" ]]
+    [ "${lines[0]}" = "$BATS_TEST_TMPDIR/pins.yml:1: FROM debian:13" ]
+    [ "${lines[3]}" = "$BATS_TEST_TMPDIR/pins.yml:5: image=moby/buildkit:v0.34.1" ]
+}
+
+# An earlier stage and scratch are no images to pin; an option before the image is skipped.
+@test "a FROM line passes for scratch and an earlier stage, and is found for an image after an option" {
+    printf '%s\r\n' 'FROM debian:13@sha256:0123 AS build' 'FROM build' 'FROM Build as test' 'FROM scratch' \
+        'COPY --from=build /x /x' 'FROM --platform=$BUILDPLATFORM alpine:3.22 AS tools' \
+        'FROM ${BASE}' 'FROM later' 'FROM python:3.13 AS later' 'from node:24' > "$BATS_TEST_TMPDIR/Dockerfile"
+    printf 'description: from node:24 on\nfrom node:24\n' > "$BATS_TEST_TMPDIR/notes.yml"
+    run unpinned_images "$BATS_TEST_TMPDIR/Dockerfile" "$BATS_TEST_TMPDIR/notes.yml"
+    # shellcheck disable=SC2016
+    [ "$output" = "$(printf "$BATS_TEST_TMPDIR/Dockerfile:%s\n" '6: FROM alpine:3.22' '7: FROM ${BASE}' \
+        '8: FROM later' '9: FROM python:3.13' '10: FROM node:24')" ] ||
+        { printf '%s\n' "$output" >&2; return 1; }
 }
 
 @test "actionlint finds nothing in the workflows but the ubuntu-26.04 label it does not know yet" {

@@ -22,6 +22,7 @@
 /.gitleaksignore export-ignore
 /.shellcheckrc export-ignore
 /CONTRIBUTING.md export-ignore
+/docs/writing.md export-ignore
 # standard:end gitattributes
 # SQLite databases, such as a test fixture or a copied backup, are never diffed or converted.
 *.db binary

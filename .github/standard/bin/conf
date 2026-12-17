@@ -22,6 +22,8 @@
 # calls ci.yml), PRIVATE (github.event.repository.private), BASE (the pull request's base, or a
 # push's before) and REHEARSE (the release dispatch input). It prints:
 #   runner, release-runner   the labels of CI_RUNNER and RELEASE_RUNNER
+#   system-matrix  a JSON list of {"arch","runner"}, one per CI_SYSTEM_ARCH, amd64 first; never
+#              empty, since ci.yml expands it even where the system job is off
 #   stages, lint, test, system   the stages that run: none on schedule unless CI_WEEKLY=yes
 #   python, ps-modules, platforms (IMAGE_PLATFORMS joined with commas), kind (RELEASE_KIND)
 #   image      IMAGE_PLATFORMS is set, the workflow is ci, and the stages run
@@ -34,9 +36,9 @@
 set -eu
 
 # The keys, in the order --print prints them.
-keys="NAME VISIBILITY ROLE LICENSE CI_RUNNER CI_STAGES CI_WEEKLY PYTHON PS_MODULES \
+keys="NAME VISIBILITY ROLE LICENSE CI_RUNNER CI_STAGES CI_SYSTEM_ARCH CI_WEEKLY PYTHON PS_MODULES \
 IMAGE_PLATFORMS RELEASE_KIND RELEASE_RUNNER RELEASE_MANIFEST RELEASE_ASSETS VERSION_COPY SEAL \
-PRIVACY_RULES PRIVACY_ALLOW PRIVACY_HISTORY_ACCEPT MAX_BLOB_KB"
+DOC_CHECK PRIVACY_RULES PRIVACY_ALLOW PRIVACY_HISTORY_ACCEPT MAX_BLOB_KB"
 
 usage() {
     echo "usage: conf --check [FILE|-] | --get KEY [FILE|-] | --print [FILE|-] | --allow-lines FILE | --defaults | --ci [FILE] | --samples KIND" >&2
@@ -243,6 +245,7 @@ if [ "$mode" != --defaults ]; then
             form["LICENSE"] = "MIT or none"
             form["CI_RUNNER"] = form["RELEASE_RUNNER"] = "ubuntu or windows"
             form["CI_STAGES"] = "lint, test or system, each once"
+            form["CI_SYSTEM_ARCH"] = "amd64 or arm64, each once"
             form["CI_WEEKLY"] = form["SEAL"] = "yes or no"
             form["PYTHON"] = "3.N or empty"
             form["PS_MODULES"] = "pester or psscriptanalyzer, each once, or empty"
@@ -251,6 +254,7 @@ if [ "$mode" != --defaults ]; then
             form["RELEASE_MANIFEST"] = "a file name"
             form["RELEASE_ASSETS"] = "relative paths, each once"
             form["VERSION_COPY"] = "a relative path, |, and a line that holds X.Y.Z once"
+            form["DOC_CHECK"] = "warn or fail"
             form["PRIVACY_RULES"] = "rule packs, each once"
             form["PRIVACY_ALLOW"] = "KIND PATH-ERE VALUE-ERE: a rule kind (never denylist), a path ERE that starts with ^, a value ERE anchored with ^ and $, neither with | outside parentheses"
             form["PRIVACY_HISTORY_ACCEPT"] = "a full commit SHA and a rule kind (never denylist)"
@@ -278,7 +282,9 @@ if [ "$mode" != --defaults ]; then
             else if (k == "LICENSE") ok = v == "MIT" || v == "none"
             else if (k == "CI_RUNNER" || k == "RELEASE_RUNNER") ok = v == "ubuntu" || v == "windows"
             else if (k == "CI_STAGES") ok = words(v, "lint test system")
+            else if (k == "CI_SYSTEM_ARCH") ok = words(v, "amd64 arm64") && v != ""
             else if (k == "CI_WEEKLY" || k == "SEAL") ok = v == "yes" || v == "no"
+            else if (k == "DOC_CHECK") ok = v == "warn" || v == "fail"
             else if (k == "PYTHON") ok = v == "" || v ~ /^3\.[0-9]+$/
             else if (k == "PS_MODULES") ok = words(v, "pester psscriptanalyzer")
             else if (k == "IMAGE_PLATFORMS") ok = words(v, "linux/amd64 linux/arm64")
@@ -388,7 +394,8 @@ print_values() {
             repeat["VERSION_COPY"] = repeat["PRIVACY_ALLOW"] = repeat["PRIVACY_HISTORY_ACCEPT"] = 1
             d["ROLE"] = "consumer"; d["LICENSE"] = "MIT"; d["CI_RUNNER"] = "ubuntu"
             d["CI_STAGES"] = "test"; d["CI_WEEKLY"] = "no"; d["RELEASE_RUNNER"] = "ubuntu"
-            d["MAX_BLOB_KB"] = "1024"; d["SEAL"] = "no"
+            d["CI_SYSTEM_ARCH"] = "amd64"
+            d["MAX_BLOB_KB"] = "1024"; d["SEAL"] = "no"; d["DOC_CHECK"] = "warn"
             # Without the line the base pack runs: leaving a key out never turns the packs off.
             d["PRIVACY_RULES"] = "base"
         }
@@ -431,6 +438,24 @@ label() {
         windows) echo windows-2025 ;;
         *) echo ubuntu-26.04 ;;
     esac
+}
+
+# The system job's matrix: one {"arch","runner"} per architecture of CI_SYSTEM_ARCH, amd64 first,
+# so the order of the value never reorders the checks. Both legs run the same Ubuntu.
+system_matrix() {
+    matrix=
+    for arch in amd64 arm64; do
+        case " $(val CI_SYSTEM_ARCH) " in
+            *" $arch "*) ;;
+            *) continue ;;
+        esac
+        case $arch in
+            arm64) runner=ubuntu-26.04-arm ;;
+            *) runner=ubuntu-26.04 ;;
+        esac
+        matrix="${matrix:+$matrix,}{\"arch\":\"$arch\",\"runner\":\"$runner\"}"
+    done
+    printf '[%s]\n' "$matrix"
 }
 
 # Exit 0 when the change from $BASE to HEAD touches a path the MANIFEST lists (a copy, the file
@@ -496,7 +521,7 @@ if [ "$kind" = image ] && [ "$event" = workflow_dispatch ] && [ "${REHEARSE:-}" 
     rehearse=true
 fi
 printf '%s\n' "runner=$(label "$(val CI_RUNNER)")" "stages=$stages" "lint=$lint" "test=$test" \
-    "system=$system" "python=$(val PYTHON)" "ps-modules=$(val PS_MODULES)" \
-    "platforms=$platforms" "image=$image" "windows=$windows" "full-suite=$full" \
+    "system=$system" "system-matrix=$(system_matrix)" "python=$(val PYTHON)" \
+    "ps-modules=$(val PS_MODULES)" "platforms=$platforms" "image=$image" "windows=$windows" "full-suite=$full" \
     "required=$required" "kind=$kind" "release-runner=$(label "$(val RELEASE_RUNNER)")" \
     "public=$public" "rehearse=$rehearse"

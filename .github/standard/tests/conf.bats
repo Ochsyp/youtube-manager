@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
 # conf.bats of the repository standard: the same file in every repository; never edit it here.
 # The parser of .github/standard.conf: keys, value forms, repeats, required keys, defaults, the
-# modes, the limits on PRIVACY_ALLOW and PRIVACY_HISTORY_ACCEPT, and that no message shows a
-# value from the file. Every value is synthetic.
+# modes, the limits on PRIVACY_ALLOW and PRIVACY_HISTORY_ACCEPT, that no message shows a
+# value from the file, and that make_repo is safe for tests that run side by side. Every value
+# is synthetic.
 
 # The sh -c scripts are single-quoted, ~ stays literal in git config values, and bats runs each
 # test in a subshell, all on purpose.
@@ -33,6 +34,7 @@ ROLE=consumer
 LICENSE=MIT
 CI_RUNNER=ubuntu
 CI_STAGES=test
+CI_SYSTEM_ARCH=amd64
 CI_WEEKLY=no
 PYTHON=
 PS_MODULES=
@@ -42,6 +44,7 @@ RELEASE_RUNNER=ubuntu
 RELEASE_MANIFEST=example-release.json
 RELEASE_ASSETS=
 SEAL=no
+DOC_CHECK=warn
 PRIVACY_RULES=base
 MAX_BLOB_KB=1024" ]
 }
@@ -69,8 +72,9 @@ MAX_BLOB_KB=1024" ]
 
 @test "every key takes the values of the standard" {
     write_config NAME=example-2 VISIBILITY=public ROLE=source LICENSE=none CI_RUNNER=windows \
-        'CI_STAGES=lint test system' CI_WEEKLY=yes PYTHON=3.13 'PS_MODULES=pester psscriptanalyzer' \
-        'IMAGE_PLATFORMS=linux/amd64 linux/arm64' RELEASE_KIND=image RELEASE_RUNNER=windows \
+        'CI_STAGES=lint test system' 'CI_SYSTEM_ARCH=amd64 arm64' CI_WEEKLY=yes PYTHON=3.13 \
+        'PS_MODULES=pester psscriptanalyzer' 'IMAGE_PLATFORMS=linux/amd64 linux/arm64' \
+        RELEASE_KIND=image RELEASE_RUNNER=windows \
         RELEASE_MANIFEST=example.json 'RELEASE_ASSETS=src/install.ps1 example.json' \
         'VERSION_COPY=share/example/VERSION|X.Y.Z' SEAL=yes 'PRIVACY_RULES=base disk vm' \
         "PRIVACY_ALLOW=home-path ^tests/ ^$SYN_HOME$" \
@@ -102,11 +106,14 @@ MAX_BLOB_KB=1024" ]
 @test "each key refuses a value outside its form" {
     local bad
     for bad in NAME=Example_Name VISIBILITY=internal ROLE=owner LICENSE=GPL CI_RUNNER=macos \
-        'CI_STAGES=test test' 'CI_STAGES=test  lint' CI_STAGES=deploy CI_WEEKLY=maybe PYTHON=2.7 \
+        'CI_STAGES=test test' 'CI_STAGES=test  lint' CI_STAGES=deploy CI_SYSTEM_ARCH=x86 \
+        CI_SYSTEM_ARCH=x86_64 'CI_SYSTEM_ARCH=amd64 amd64' 'CI_SYSTEM_ARCH=amd64  arm64' \
+        CI_SYSTEM_ARCH= CI_WEEKLY=maybe PYTHON=2.7 \
         PS_MODULES=pester-extra IMAGE_PLATFORMS=linux/386 RELEASE_KIND=deb 'RELEASE_KIND=zip tar' \
         RELEASE_RUNNER=mac RELEASE_MANIFEST=dir/file.json RELEASE_ASSETS=../outside \
         RELEASE_ASSETS=/abs 'VERSION_COPY=file' 'VERSION_COPY=../f|X.Y.Z' \
-        'VERSION_COPY=f|X.Y.Z X.Y.Z' SEAL=maybe 'PRIVACY_RULES=base extra' MAX_BLOB_KB=0 \
+        'VERSION_COPY=f|X.Y.Z X.Y.Z' SEAL=maybe DOC_CHECK=error DOC_CHECK= \
+        'PRIVACY_RULES=base extra' MAX_BLOB_KB=0 \
         MAX_BLOB_KB=12345678 MAX_BLOB_KB=1k; do
         write_config "$bad"
         run_conf --check "$FILE"
@@ -131,6 +138,17 @@ MAX_BLOB_KB=1024" ]
     run_conf --get SEAL "$FILE"
     [ "$status" -eq 0 ]
     [ "$output" = yes ]
+}
+
+@test "DOC_CHECK defaults to warn and takes fail" {
+    write_config
+    run_conf --get DOC_CHECK "$FILE"
+    [ "$status" -eq 0 ]
+    [ "$output" = warn ]
+    write_config DOC_CHECK=fail
+    run_conf --get DOC_CHECK "$FILE"
+    [ "$status" -eq 0 ]
+    [ "$output" = fail ]
 }
 
 @test "PRIVACY_RULES defaults to base, so a config without the line scans; empty is a choice" {
@@ -352,6 +370,36 @@ out() {
     [ "$status" -eq 1 ]
 }
 
+@test "--ci prints system-matrix, one runner per CI_SYSTEM_ARCH, amd64 without the key" {
+    local amd='{"arch":"amd64","runner":"ubuntu-26.04"}'
+    local arm='{"arch":"arm64","runner":"ubuntu-26.04-arm"}'
+    write_config 'CI_STAGES=test system'
+    run_ci EVENT=pull_request WORKFLOW=ci PRIVATE=true
+    [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }
+    [ "$(out system-matrix)" = "[$amd]" ]
+    write_config 'CI_STAGES=test system' 'CI_SYSTEM_ARCH=amd64 arm64'
+    run_ci EVENT=pull_request WORKFLOW=ci PRIVATE=true
+    [ "$(out system-matrix)" = "[$amd,$arm]" ]
+    [ "$(out required)" = "test system" ]
+    # The order of the value does not change the order of the checks.
+    write_config 'CI_STAGES=test system' 'CI_SYSTEM_ARCH=arm64 amd64'
+    run_ci EVENT=pull_request WORKFLOW=ci PRIVATE=true
+    [ "$(out system-matrix)" = "[$amd,$arm]" ]
+    write_config 'CI_STAGES=system' CI_SYSTEM_ARCH=arm64 CI_RUNNER=windows
+    run_ci EVENT=pull_request WORKFLOW=ci PRIVATE=true
+    [ "$(out system-matrix)" = "[$arm]" ]
+    [ "$(out system)" = true ]
+    # ci.yml expands the matrix even where the job is off, so the list is never empty.
+    write_config 'CI_STAGES=test' CI_SYSTEM_ARCH=arm64
+    run_ci EVENT=pull_request WORKFLOW=ci PRIVATE=true
+    [ "$(out system)" = false ]
+    [ "$(out system-matrix)" = "[$arm]" ]
+    write_config 'CI_STAGES=test system'
+    run_ci EVENT=schedule WORKFLOW=ci PRIVATE=true
+    [ "$(out system)" = false ]
+    [ "$(out system-matrix)" = "[$amd]" ]
+}
+
 @test "--ci runs the stages and the image on schedule only with CI_WEEKLY=yes, and hooks-windows never" {
     write_config VISIBILITY=public 'CI_STAGES=test system' 'IMAGE_PLATFORMS=linux/amd64'
     run_ci EVENT=schedule WORKFLOW=ci PRIVATE=false
@@ -445,4 +493,39 @@ out() {
         run_conf --samples "$kind"
         [ "$status" -eq 0 ] || { printf 'no samples: %s\n' "$kind" >&2; return 1; }
     done < <(awk -F '|' '!/^#/ && NF { print $1 }' "$REPO_ROOT"/.githooks/rules/*)
+}
+
+# make_repo of lib.bash, which every suite shares, under `bats --jobs N`: two tests of one file
+# that start together must not copy a template the other is still building.
+@test "make_repo gives whole repositories when two tests build its template at once" {
+    local round side pid failed
+    local -a pids
+    for round in $(seq 20); do
+        local BATS_FILE_TMPDIR="$BATS_TEST_TMPDIR/round-$round"
+        pids=()
+        for side in a b; do
+            (
+                BATS_TEST_TMPDIR="$BATS_FILE_TMPDIR/$side"
+                mkdir -p "$BATS_TEST_TMPDIR"
+                make_repo
+            ) &
+            pids+=("$!")
+        done
+        # Wait for both before judging, so no build still runs when the test ends.
+        failed=0
+        for pid in "${pids[@]}"; do
+            wait "$pid" || failed=1
+        done
+        [ "$failed" -eq 0 ] || { printf 'round %s: make_repo failed\n' "$round" >&2; return 1; }
+        for side in a b; do
+            REPO="$BATS_FILE_TMPDIR/$side/repo"
+            git -C "$REPO" rev-parse -q --verify HEAD > /dev/null &&
+                [ "$(git -C "$REPO" config core.hooksPath)" = .githooks ] &&
+                [ -f "$REPO/.githooks/pre-commit" ] &&
+                [ -f "$REPO/.github/standard/bin/conf" ] ||
+                { printf 'round %s: repository %s is not whole\n' "$round" "$side" >&2; return 1; }
+        done
+        run compgen -G "$BATS_FILE_TMPDIR/template-repo?*"
+        [ "$status" -ne 0 ] || { printf 'round %s: left behind: %s\n' "$round" "$output" >&2; return 1; }
+    done
 }

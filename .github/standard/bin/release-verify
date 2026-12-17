@@ -5,9 +5,10 @@
 #   release-verify --tag vX.Y.Z [--public]
 # The release must be published, not a draft, immutable, and drafted by github-actions[bot].
 # SHA256SUMS must list exactly the assets and match them. Archive kinds: the RELEASE_MANIFEST in
-# the archive has schema 1 and names the name, version, tag and the tag's commit, and every
-# RELEASE_ASSETS file equals its archive member. Image kind: image.json names the same, and the
-# tag X.Y.Z resolves to its digest. GitHub's checks follow: gh release verify, and gh release
+# the archive has schema 1 and names the name, version, tag and the tag's commit;
+# NAME-X.Y.Z/VERSION in the archive holds the one line X.Y.Z; and every RELEASE_ASSETS file
+# equals its archive member. Image kind: image.json names the same, and the tag X.Y.Z resolves
+# to its digest. GitHub's checks follow: gh release verify, and gh release
 # verify-asset for each asset. --public, for a public repository, adds gh attestation verify of
 # each asset, or of the image digest. The attestation must come from this repository's
 # release.yml on refs/heads/main, from the tag's commit, on a GitHub-hosted runner. Last,
@@ -61,6 +62,16 @@ problems=0
 problem() {
     error "$@"
     problems=$((problems + 1))
+}
+
+# Write the member $1 of the release archive into the file $2; false after a problem when the
+# archive cannot be read, which extract's error says, or holds no $1, with $3 behind when given.
+member() {
+    local status=0
+    extract "$archive" "$1" > "$2" || status=$?
+    (( status != 1 )) || problem "the archive holds no $1${3:+ $3}"
+    (( status < 2 )) || problems=$((problems + 1))
+    (( status == 0 ))
 }
 
 # Check that the JSON file $1 (named $2 in messages) has schema 1 and names this release and the
@@ -130,17 +141,18 @@ else
     if [[ ! -f $archive ]]; then
         problem "$tag has no asset $archive_name"
     else
-        if extract "$archive" "$name-$version/$manifest" > "$tmp/manifest.json" 2> /dev/null; then
+        if member "$name-$version/$manifest" "$tmp/manifest.json"; then
             check_record "$tmp/manifest.json" "$manifest"
-        else
-            problem "the archive holds no $name-$version/$manifest"
+        fi
+        if member "$name-$version/VERSION" "$tmp/VERSION"; then
+            check_version_file "$tmp/VERSION" "$version" || problems=$((problems + 1))
         fi
         for asset in "${assets[@]}"; do
             base=${asset##*/}
             if [[ ! -f $tmp/assets/$base ]]; then
                 problem "$tag has no asset $base (RELEASE_ASSETS)"
-            elif ! extract "$archive" "$name-$version/$asset" > "$tmp/member" 2> /dev/null; then
-                problem "the archive holds no $name-$version/$asset (RELEASE_ASSETS)"
+            elif ! member "$name-$version/$asset" "$tmp/member" "(RELEASE_ASSETS)"; then
+                :
             elif ! cmp -s "$tmp/member" "$tmp/assets/$base"; then
                 problem "the asset $base differs from $asset in the archive"
             fi

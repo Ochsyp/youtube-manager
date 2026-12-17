@@ -317,6 +317,24 @@ make_consumer() {
     [[ $stderr == *".gitleaks.toml: removed by the standard; delete it"* ]]
 }
 
+# A git grep that fails must not read as "no marker found".
+@test "a search for gitleaks' inline allow marker that fails, fails the check" {
+    local real
+    make_consumer
+    real=$(command -v git)
+    stub_init
+    mkstub git << STUB
+for arg in "\$@"; do
+    if [[ \$arg == grep ]]; then echo 'fatal: cannot read the index' >&2; exit 128; fi
+done
+exec '$real' "\$@"
+STUB
+    PATH="$STUB_BIN:$PATH" check --staged
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"cannot search for gitleaks' inline allow marker: git grep ended with status 128"* ]] ||
+        { printf '%s\n' "$stderr" >&2; return 1; }
+}
+
 @test "--ci compares VISIBILITY with GitHub" {
     make_consumer
     PRIVATE=true check --ci
@@ -629,7 +647,11 @@ run_install_tools() {
     mkdir -p "$tools/bats-core-1.13.0/bin"
     printf '#!/bin/bash\necho "Bats 1.13.0"\n' > "$tools/bats-core-1.13.0/bin/bats"
     chmod +x "$tools/bats-core-1.13.0/bin/bats"
-    mkstub git <<< 'echo 3bca150ec86275d6d9d5a4fd7d48ab8b6c6f3d87'
+    mkstub git << 'STUB'
+case $* in
+    *rev-parse*) echo 3bca150ec86275d6d9d5a4fd7d48ab8b6c6f3d87 ;;
+esac
+STUB
     PATH="$STUB_BIN:$PATH" run_install_tools bats
     [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }
     [ "$output" = "$tools/bin" ]
@@ -638,6 +660,23 @@ run_install_tools() {
     [ "$status" -eq 0 ]
     [ "$output" = "$tools/bin" ]
     [ "$(awk 'END { print NR }' "$BATS_TEST_TMPDIR/github-path")" -eq 1 ]
+}
+
+# A clone at the pinned commit can still hold changed files, which would run as bats.
+@test "install-tools refuses a bats clone at the pinned commit with changes in it" {
+    local tools=$BATS_TEST_TMPDIR/runner/tools
+    stub_init
+    mkdir -p "$tools/bats-core-1.13.0/bin"
+    mkstub git << 'STUB'
+case $* in
+    *rev-parse*) echo 3bca150ec86275d6d9d5a4fd7d48ab8b6c6f3d87 ;;
+    *status*) echo ' M bin/bats' ;;
+esac
+STUB
+    PATH="$STUB_BIN:$PATH" run_install_tools bats
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"bats-core v1.13.0 in $tools/bats-core-1.13.0 has changes; remove that folder"* ]] ||
+        { printf '%s\n' "$stderr" >&2; return 1; }
 }
 
 @test "install-tools installs the PowerShell modules only on Windows, from a download that matches its pin" {
@@ -660,6 +699,37 @@ STUB
     [[ $(cat "$STUB_LOG") == *"api/v2/package/PSScriptAnalyzer/1.25.0"* ]]
     run_install_tools pwsh
     [ "$status" -eq 64 ]
+}
+
+@test "install-tools retries a refused download too, from GitHub and from the PowerShell Gallery" {
+    local line
+    stub_init
+    # curl retries inside itself, so a stub cannot fail once and then pass: the arguments show
+    # that a 403 or 404 is retried like a 5xx, after a pause.
+    mkstub curl << 'STUB'
+while (( $# )); do
+    if [[ $1 == --output ]]; then printf 'other bytes\n' > "$2"; break; fi
+    shift
+done
+STUB
+    mkstub uname << 'STUB'
+if [[ $1 == -m ]]; then echo x86_64; else echo Linux; fi
+STUB
+    PATH="$STUB_BIN:$PATH" run_install_tools shellcheck
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"does not match its pinned SHA-256"* ]]
+    mkstub uname <<< 'echo MINGW64_NT-10.0'
+    PATH="$STUB_BIN:$PATH" run_install_tools psscriptanalyzer
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"does not match its pinned SHA-256"* ]]
+    grep -q -E '^curl .*https://github\.com/koalaman/shellcheck/releases/download/v0\.12\.0/shellcheck-v0\.12\.0\.linux\.x86_64\.tar\.xz( |$)' "$STUB_LOG"
+    grep -q '^curl .*https://www\.powershellgallery\.com/api/v2/package/' "$STUB_LOG"
+    while IFS= read -r line; do
+        [[ $line == curl\ * ]] || continue
+        [[ $line == *" --fail "* && $line == *" --retry 3 "* ]] || { echo "$line" >&2; return 1; }
+        [[ $line == *" --retry-all-errors "* ]] || { echo "$line" >&2; return 1; }
+        [[ $line == *" --retry-delay 2 "* ]] || { echo "$line" >&2; return 1; }
+    done < "$STUB_LOG"
 }
 
 # Run run-stage ARGS in the folder $1 of $REPO through bats `run`, stderr apart.

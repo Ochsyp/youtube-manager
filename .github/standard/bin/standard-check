@@ -366,10 +366,15 @@ fi
 # gitleaks' inline allow marker would hide its line from the secret scan. The marker is built
 # from fragments, so this file does not hold it.
 marker="gitleaks"":allow"
+# git grep ends with 1 when it finds nothing; a higher status means it did not search.
+st=0
 if [ "$mode" = --ci ]; then
-    git -c core.quotePath=false grep -I -l -F -e "$marker" HEAD > "$t/marked" 2> /dev/null || true
+    git -c core.quotePath=false grep -I -l -F -e "$marker" HEAD > "$t/marked" 2> /dev/null || st=$?
 else
-    git -c core.quotePath=false grep -I -l --cached -F -e "$marker" > "$t/marked" 2> /dev/null || true
+    git -c core.quotePath=false grep -I -l --cached -F -e "$marker" > "$t/marked" 2> /dev/null || st=$?
+fi
+if [ "$st" -gt 1 ]; then
+    problem "cannot search for gitleaks' inline allow marker: git grep ended with status $st"
 fi
 while IFS= read -r path; do
     problem "${path#HEAD:}: holds gitleaks' inline allow marker"
