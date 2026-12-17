@@ -142,8 +142,18 @@ BULKY_METADATA_KEYS = (
 
 # Only channel downloads get a per-uploader subfolder in staging; playlist episodes and
 # standalone videos stay flat, since the organizer builds its own structure for those.
-OUTPUT_TEMPLATE_CHANNEL = '%(uploader)s/%(title)s [%(id)s].%(ext)s'
-OUTPUT_TEMPLATE_FLAT = '%(title)s [%(id)s].%(ext)s'
+# A name holds 255 bytes, and 80 CJK characters plus " [id].f137.mp4.part" pass it. So the title
+# is cut to 150 bytes and the uploader to 100, at a whole character. yt-dlp cuts a field before it
+# replaces characters such as "/" or ":" with three-byte lookalikes, so FILENAME_FIELDS first
+# copies each field in its final, replaced form, and the cut applies to that copy. The longest
+# intermediate, a fragment "....f137.mp4.part-Frag12345.part", then stays near 200 bytes. The id
+# keeps two titles that differ only after the cut apart.
+OUTPUT_TEMPLATE_CHANNEL = '%(fn_uploader,uploader).100B/%(fn_title,title).150B [%(id)s].%(ext)s'
+OUTPUT_TEMPLATE_FLAT = '%(fn_title,title).150B [%(id)s].%(ext)s'
+FILENAME_FIELDS = [
+    '--parse-metadata', r'%(title)S:(?P<fn_title>[\s\S]+)',
+    '--parse-metadata', r'%(uploader)S:(?P<fn_uploader>[\s\S]+)',
+]
 
 # Timeout for synchronous yt-dlp metadata/filename lookups. Without one a stalled connection
 # blocks the single-threaded loop indefinitely, with no chance for a cancel to be noticed.
@@ -2650,9 +2660,13 @@ def resolve_output_template(job: Download) -> str:
 
 
 # The -P/-o arguments that put a download's finished files in staging and its intermediates under
-# STAGING_TEMP. The template stays relative: yt-dlp ignores -P whenever -o is an absolute path.
+# STAGING_TEMP, with the fields the template cuts. The template stays relative: yt-dlp ignores -P
+# whenever -o is an absolute path.
 def ytdlp_output_args(output_template: str) -> list[str]:
-    return ['-P', f'home:{DOWNLOAD_PATH}', '-P', f'temp:{STAGING_TEMP}', '-o', output_template]
+    return [
+        *FILENAME_FIELDS,
+        '-P', f'home:{DOWNLOAD_PATH}', '-P', f'temp:{STAGING_TEMP}', '-o', output_template,
+    ]
 
 
 # Ask yt-dlp what it would name this job's output, using the download's own ytdlp_output_args() so
@@ -2824,7 +2838,7 @@ def finalize_after_download(job: Download) -> None:
         log_error('Organizer run failed', exc)
 
 
-# Remove what a download left in staging when it was cancelled or given up on; see
+# Remove what a download left in staging when it was cancelled, given up on or finished; see
 # organizer.remove_staging_leftovers(). A failure is logged at WARN and swallowed, so it never
 # turns the cancel into a failed job or stops a give-up.
 def remove_cancelled_leftovers(job: Download) -> None:
@@ -2935,6 +2949,10 @@ def download_video(job: Download) -> None:
             media_path = find_downloaded_video_file(job, expected_path)
         if media_path:
             record_completed_download(job, media_path)
+            # yt-dlp moved what it finished out of .incomplete, so what is still tagged with the
+            # id there is from an earlier attempt, such as a partial under the name a release with
+            # another output template gave it. Nothing resumes it any more.
+            remove_cancelled_leftovers(job)
         else:
             # Completing with no file leaves a row the organizer skips forever and auto-retry
             # never revisits.

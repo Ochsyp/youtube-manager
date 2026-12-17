@@ -41,10 +41,12 @@ HANG_SECONDS = 3600
 # Options that consume the next argument; every other dashed argument is a flag.
 VALUE_OPTIONS = {
     '-P', '--paths', '-o', '--output', '--extractor-args', '--convert-thumbnails', '--proxy',
+    '--parse-metadata',
 }
 
-# An output-template field, "%(title)s".
-TEMPLATE_FIELD = re.compile(r'%\((\w+)\)s')
+# An output-template field, "%(title)s", or one cut to N bytes, "%(title).150B"; either may name
+# alternatives, "%(fn_title,title)s", of which the first the info holds counts.
+TEMPLATE_FIELD = re.compile(r'%\(([\w,]+)\)(?:s|\.(\d+)B)')
 
 
 # The video's info dictionary: the id comes from the URL, the title from YTDLP_FAKE_TITLE.
@@ -59,9 +61,18 @@ def video_info(url: str) -> dict:
     }
 
 
-# Fill an output template from `info`, writing NA for a missing field as yt-dlp does.
+# Fill an output template from `info`, writing NA for a missing field as yt-dlp does. The fake
+# ignores --parse-metadata, so a field it would have added falls back to its alternative. A field
+# with .NB is cut to N bytes of UTF-8 at a whole character, as yt-dlp cuts it.
 def render(template: str, info: dict) -> str:
-    return TEMPLATE_FIELD.sub(lambda match: str(info.get(match.group(1), 'NA')), template)
+    def field(match: re.Match) -> str:
+        names = [name for name in match.group(1).split(',') if name in info]
+        value = str(info[names[0]]) if names else 'NA'
+        if match.group(2):
+            value = value.encode('utf-8')[:int(match.group(2))].decode('utf-8', 'ignore')
+        return value
+
+    return TEMPLATE_FIELD.sub(field, template)
 
 
 # Split argv into options and the URL. -P values accumulate by type ('home' unless prefixed), and

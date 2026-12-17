@@ -98,12 +98,16 @@ def touch_all(*paths: Path) -> None:
         path.write_text('x', encoding='utf-8')
 
 
-# Final files go to staging and intermediates to its .incomplete folder, through -P. The template
-# itself stays relative: an absolute -o would make yt-dlp ignore both -P paths.
+# Final files go to staging and intermediates to its .incomplete folder, through -P, after the
+# fields the template cuts. The template itself stays relative: an absolute -o would make yt-dlp
+# ignore both -P paths.
 def test_output_args_use_home_temp_and_relative_template():
     for template in (worker.OUTPUT_TEMPLATE_FLAT, worker.OUTPUT_TEMPLATE_CHANNEL):
         args = worker.ytdlp_output_args(template)
-        assert args == ['-P', f'home:{DOWNLOAD_PATH}', '-P', f'temp:{STAGING_TEMP}', '-o', template]
+        assert args == [
+            *worker.FILENAME_FIELDS,
+            '-P', f'home:{DOWNLOAD_PATH}', '-P', f'temp:{STAGING_TEMP}', '-o', template,
+        ]
         assert not Path(args[-1]).is_absolute()
     assert STAGING_TEMP == DOWNLOAD_PATH / '.incomplete'
 
@@ -312,3 +316,94 @@ def test_leftovers_beside_finished_media_are_kept(db, make_job, library):
 
     assert all(path.exists() for path in beside)
     assert not orphan.exists()
+
+
+LONG_TITLE = '漢' * 80
+
+
+# A title of 80 CJK characters is 240 bytes of UTF-8. Uncut, its staging name passes the 255 bytes
+# a filename may hold, and the download fails with errno 36. The templates cut it to 150 bytes at
+# a whole character, so the download completes under the cut name, id included.
+def test_long_title_downloads_under_a_cut_name(fake_ytdlp, db, make_job, library, monkeypatch):
+    monkeypatch.setenv('YTDLP_FAKE_TITLE', LONG_TITLE)
+    job = make_job(youtube_id=VIDEO_ID)
+
+    worker.download_video(job)
+
+    row = stored(db, job.id)
+    final = library.staging / f'{"漢" * 50} [{VIDEO_ID}].mp4'
+    assert row.status == 'completed'
+    assert row.filename == str(final)
+    assert final.exists()
+    assert final.with_name(final.stem + '.info.json').exists()
+
+
+# The real yt-dlp keeps every name it writes, fragments included, well under the 255 bytes a name
+# holds, and cuts at a whole character. That holds for a CJK title, and for one full of characters
+# such as "/" or ":", which yt-dlp replaces with three-byte lookalikes. The title itself, which
+# the .info.json keeps for the organizer, stays as it was.
+@pytest.mark.parametrize('template', [worker.OUTPUT_TEMPLATE_FLAT, worker.OUTPUT_TEMPLATE_CHANNEL])
+@pytest.mark.parametrize('title', [LONG_TITLE, 'a/b:c|' * 60, '/' * 200])
+def test_templates_keep_every_name_under_the_limit(template, title):
+    import yt_dlp
+
+    info = {'id': VIDEO_ID, 'title': title, 'uploader': '频道/' * 60, 'ext': 'mp4'}
+    options = yt_dlp.parse_options(['--quiet', *worker.ytdlp_output_args(template)]).ydl_opts
+    with yt_dlp.YoutubeDL(options) as ydl:
+        processed, _ = ydl.pre_process(dict(info))
+        name = Path(ydl.prepare_filename(processed)).relative_to(DOWNLOAD_PATH)
+
+    assert processed['title'] == title
+    assert name.name.endswith(f' [{VIDEO_ID}].mp4')
+    for part in name.parts:
+        assert len(part.encode('utf-8')) <= 150 + len(f' [{VIDEO_ID}].mp4')
+    longest = name.name + '.f137.mp4.part-Frag12345.part'
+    assert len(longest.encode('utf-8')) < 255
+
+
+# Two titles that differ only after the cut still give two names, kept apart by the id.
+def test_titles_equal_up_to_the_cut_stay_apart():
+    import yt_dlp
+
+    options = yt_dlp.parse_options(['--quiet', *worker.ytdlp_output_args(worker.OUTPUT_TEMPLATE_FLAT)]).ydl_opts
+    names = set()
+    with yt_dlp.YoutubeDL(options) as ydl:
+        for video_id, ending in ((VIDEO_ID, 'one'), (OTHER_ID, 'two')):
+            info, _ = ydl.pre_process({'id': video_id, 'title': 'a' * 150 + ending, 'ext': 'mp4'})
+            names.add(ydl.prepare_filename(info))
+    assert len(names) == 2
+
+
+# A file a release with the uncut template finished under the full title is found by its '[id]'
+# tag and adopted, so the video is not downloaded again under the new name.
+def test_media_finished_under_the_uncut_name_is_adopted(fake_ytdlp, db, make_job, library, monkeypatch):
+    title = 'b' * 180
+    monkeypatch.setenv('YTDLP_FAKE_TITLE', title)
+    job = make_job(youtube_id=VIDEO_ID)
+    old = library.staging / f'{title} [{VIDEO_ID}].mp4'
+    touch_all(old)
+
+    worker.download_video(job)
+
+    row = stored(db, job.id)
+    assert row.status == 'completed'
+    assert row.filename == str(old)
+    assert not (library.staging / f'{"b" * 150} [{VIDEO_ID}].mp4').exists()
+
+
+# A partial an earlier attempt left in .incomplete under the uncut name cannot be resumed under the
+# cut one, so the video downloads again. Once it has finished, that partial is removed, while the
+# finished file and its sidecar stay.
+def test_partial_under_the_uncut_name_is_removed_after_success(fake_ytdlp, db, make_job, library, monkeypatch):
+    title = 'c' * 180
+    monkeypatch.setenv('YTDLP_FAKE_TITLE', title)
+    job = make_job(youtube_id=VIDEO_ID)
+    partial = STAGING_TEMP / f'{title} [{VIDEO_ID}].f137.mp4.part'
+    touch_all(partial)
+
+    worker.download_video(job)
+
+    final = library.staging / f'{"c" * 150} [{VIDEO_ID}].mp4'
+    assert stored(db, job.id).filename == str(final)
+    assert final.exists() and final.with_name(final.stem + '.info.json').exists()
+    assert not partial.exists()

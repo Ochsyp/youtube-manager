@@ -17,6 +17,9 @@ describes.
 
 ### Fixed
 
+- A video with a very long title, such as 80 Chinese characters, downloads instead of failing
+  with "File name too long". Staging names cut the title to 150 bytes; retry such a failed job.
+  ([#79](https://github.com/Ochsyp/youtube-manager/pull/79))
 - Dependabot can update a package that both requirements files pin, such as certifi or idna:
   requirements-dev.txt is compiled on its own. A test still fails differing pins in the two files.
   The image does not change. ([#70](https://github.com/Ochsyp/youtube-manager/pull/70))
