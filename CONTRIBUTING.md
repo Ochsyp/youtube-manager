@@ -178,45 +178,6 @@ docker build -t youtube-manager .
 The image takes only the files that `.dockerignore` lets in; no document reaches it.
 `tests/test_build.py` checks that list against the Dockerfile's `COPY` lines.
 
-## Repository layout
-
-[docs/deployment.md](docs/deployment.md#how-the-parts-fit) shows how the parts fit.
-
-```text
-youtube_manager/    the application package
-  app.py            web UI and API, the polling endpoints included
-  worker.py         download worker
-  organizer.py      moves finished files into the library, writes NFOs and artwork
-  database.py       SQLAlchemy models and migrations
-  jobstate.py       job status and progress helpers
-  media.py          paths and media lookup
-  applog.py         shared log formatter
-  templates/        Jinja2 templates
-tests/              pytest suite and its fixtures (conftest.py)
-  schemas/          each schema version as a release created it, for the migration tests
-scripts/            the image smoke test, run by ci/image-smoke
-ci/image-smoke      the image check CI and the release run on each platform
-ci/test             the test stage CI runs: the pytest suite
-data/               SQLite database and its backups (runtime, git-ignored)
-docs/               deployment, backups, and the writing rules
-Dockerfile          image build: base images pinned by digest, deno, the pinned packages
-entrypoint.sh       drops root to PUID/PGID and maps the web and worker commands
-compose.example.yaml  example deployment: web UI, worker and bgutil provider
-requirements.in     direct runtime dependencies, unpinned
-requirements.txt    exact pins with hashes uv compiles from requirements.in; the image installs these
-requirements-dev.in   test-only dependencies (pytest, httpx)
-requirements-dev.txt  their exact pins with hashes, compiled on its own
-pytest.ini          pytest settings and the posix marker
-VERSION             the current release
-.github/workflows/  CI (tests, image build and smoke test), release and secret scan
-.github/standard/   the repository standard's tools and tests (The repository standard, above)
-.github/            Dependabot and the pull request template
-.githooks/          hooks: no commit to main, no private data (Guard rails, above)
-CHANGELOG.md        changes, newest first
-CONTRIBUTING.md     branch, pull request and release workflow
-SECURITY.md         security policy
-```
-
 ## Test data
 
 Examples and tests use made-up values only:
