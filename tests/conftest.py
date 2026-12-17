@@ -8,7 +8,6 @@
 
 import os
 import shutil
-import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,7 +24,7 @@ APP_HOST = 'ytdl.example.test'
 APP_ORIGIN = f'http://{APP_HOST}'
 
 
-# SQLAlchemy URL for a SQLite file. as_posix(), so a Windows drive path parses as well.
+# SQLAlchemy URL for a SQLite file.
 def sqlite_url(path: Path) -> str:
     return f'sqlite:///{path.as_posix()}'
 
@@ -50,19 +49,9 @@ def pytest_configure(config: pytest.Config) -> None:
     tempfile.tempdir = str(tempdir)
 
 
-# Skip tests marked posix on Windows, which has neither os.killpg nor SIGKILL.
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    if sys.platform != 'win32':
-        return
-    skip = pytest.mark.skip(reason='needs os.killpg and SIGKILL, which Windows lacks')
-    for item in items:
-        if item.get_closest_marker('posix'):
-            item.add_marker(skip)
-
-
 # Bind the shared engine and Session to a fresh SQLite file for this test, with no schema yet, and
 # yield the file's path. Teardown rebinds to the session database, which also closes this file's
-# pooled connections so Windows can delete it.
+# pooled connections.
 @pytest.fixture
 def empty_db(tmp_path: Path):
     from youtube_manager import database

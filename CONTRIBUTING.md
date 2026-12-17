@@ -136,7 +136,7 @@ When a private repository goes public, it does so in this order:
 Run these from the repository root.
 
 **The test suite.** It needs Python 3.13, the version CI uses: the pins in the requirements files
-are compiled for it. On Linux or macOS, install the pinned packages into a virtual environment,
+are compiled for it. Install the pinned packages into a virtual environment,
 as `ci/test` does, then run pytest:
 
 ```sh
@@ -145,16 +145,14 @@ python3.13 -m venv .venv && .venv/bin/python -m pip install --require-hashes -r 
 
 Run the install again after a pull request changes a requirements file: a test fails when the
 installed yt-dlp differs from its pin. With [uv](https://docs.astral.sh/uv/), one line fetches a
-standalone CPython 3.13 and runs the suite without a virtual environment. No system Python is
-needed, so on Windows it also sidesteps the Microsoft Store Python:
+standalone CPython 3.13 and runs the suite without a virtual environment:
 
 ```sh
 uv run --no-project --python 3.13 --with-requirements requirements.txt --with-requirements requirements-dev.txt python -m pytest -q
 ```
 
-- **Skipped tests.** Tests marked `posix` need `os.killpg` and `SIGKILL`, so they skip on Windows.
-  CI runs `ci/test` on Linux (`.github/workflows/ci.yml`). There they run with the rest of the
-  suite, and a skipped test fails the run.
+- **Skipped tests.** CI runs `ci/test` on Linux (`.github/workflows/ci.yml`), where a skipped
+  test fails the run.
 - **Where tests write.** The suite writes only under pytest's temp directories, never to
   `data/`, `/downloads` or `/media`.
 - **The image.** CI's `image` job builds the image for amd64 and arm64 and smoke-tests each build
@@ -353,11 +351,10 @@ or edits or deletes a published one.
   - The image is attested by that digest.
   - The release's asset `image.json` names it, and `SHA256SUMS` holds the checksum of
     `image.json`.
-- **The host.** The maintainer's host deployment runs youtube-manager.
-  - Once it switches to this image, it runs the image pinned by version and digest in its own
-    Compose file, and never pulls `latest`. Until then, it builds youtube-manager from a clone.
-  - The host does not check this repository's seal itself. It installs only sealed releases of
-    its own deployment, and those carry the pin.
+- **A host.** A host that installs only sealed releases runs the image pinned by version and
+  digest in its own Compose file, and never pulls `latest`.
+  - It need not check this repository's seal itself, when it installs only sealed releases of
+    its own deployment and those carry the pin.
   - Before a reviewed change moves the pin, whoever writes that change verifies `seal/vX.Y.Z`
     against the release key. They also check that the digest it pins is the one this release
     names. This is the pinned host's seal check that `SECURITY.md`, Sealed releases, allows.
@@ -384,5 +381,5 @@ When a yt-dlp update raises the bgutil plugin, raise the provider image in `comp
 to the same release in that pull request. The tests fail until they match. A host's provider of
 the same major release keeps working, with a warning in the log.
 
-`release-prepare` also sets the README's install command to `YTM_VERSION=X.Y.Z` (`VERSION_COPY`
-in `.github/standard.conf`), and `standard-check` fails until it matches.
+The `VERSION_COPY` file of `.github/standard.conf` is the README's install command,
+`YTM_VERSION=X.Y.Z`.

@@ -13,8 +13,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# The paths each module falls back to when its variable is unset; on Windows they land on the
-# current drive, as C:\downloads and so on.
+# The paths each module falls back to when its variable is unset.
 ABSOLUTE_DEFAULTS = (Path('/downloads'), Path('/media'), Path('/tmp/worker-heartbeat'))
 
 # Imported in the child; argv[1] is the repo root, put first on sys.path.
@@ -51,7 +50,6 @@ def test_imports_write_nothing_outside_temp_roots(tmp_path):
 
     env = dict(os.environ)
     env.update({
-        # as_posix(), as in conftest.sqlite_url, so a Windows drive path parses.
         'YOUTUBE_DB_URI': f'sqlite:///{(data / "youtube.db").as_posix()}',
         'DOWNLOAD_PATH': str(tmp_path / 'staging'),
         'MEDIA_PATH': str(tmp_path / 'media'),

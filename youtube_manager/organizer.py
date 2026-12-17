@@ -307,15 +307,15 @@ def write_atomically(dest: Path, write: Callable[[BinaryIO], None]) -> None:
 # Copy `src` to `dest` with shutil.copy2's metadata (mtime and mode), its bytes fsynced to disk.
 def copy_synced(src: Path, dest: Path) -> None:
     shutil.copyfile(src, dest)
-    # Opened for append, which writes nothing: Windows only fsyncs a handle open for writing.
+    # Opened for append, which writes nothing, so the handle fsyncs the bytes just copied.
     with open(dest, 'ab') as fh:
         os.fsync(fh.fileno())
     # Last, as copy2 orders it: the mode copied here may make the file read-only.
     shutil.copystat(src, dest)
 
 
-# Flush a rename into `folder` to disk. Best-effort: Windows cannot open a directory this way, and
-# the rename itself has happened either way.
+# Flush a rename into `folder` to disk. Best-effort: when the folder cannot be opened, the rename
+# itself has happened all the same.
 def fsync_directory(folder: Path) -> None:
     try:
         fd = os.open(folder, os.O_RDONLY)
@@ -1339,8 +1339,8 @@ def post_jellyfin_refresh(url: str, token: str) -> requests.Response:
         f"{url.rstrip('/')}/Library/Refresh",
         headers={'X-Emby-Token': token},
         allow_redirects=False,
-        # Jellyfin often serves a self-signed certificate on an internal network; README,
-        # Security notes, explains the trade-off.
+        # Jellyfin often serves a self-signed certificate on an internal network; SECURITY.md,
+        # Known exposure, explains the trade-off.
         verify=False,
         timeout=10,
     )

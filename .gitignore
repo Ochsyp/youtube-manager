@@ -1,4 +1,4 @@
-# Secrets and Compose's .env (README.md, Install; docs/deployment.md, Settings).
+# Compose's .env (README.md, Install), and any file of secrets such as JELLYFIN_TOKEN.
 .env*
 
 # Runtime state a run from this checkout can leave in the tree: the SQLite

@@ -51,6 +51,21 @@ updates:
       - dependency-name: bgutil-ytdlp-pot-provider
         update-types: ["version-update:semver-major"]
 
+  # compose.example.yaml's provider image moves its tag with the bgutil plugin, which
+  # tests/test_build.py holds it to, so only its digest updates come from here.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
+    ignore:
+      - dependency-name: brainicism/bgutil-ytdlp-pot-provider
+        update-types:
+          - "version-update:semver-patch"
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+
   # Digest updates still arrive. A Python minor upgrade is a deliberate change
   # of CI, the tests and the image together, so newer python tags are ignored.
   - package-ecosystem: docker

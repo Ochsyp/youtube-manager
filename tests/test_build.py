@@ -70,9 +70,10 @@ INSTALL_THEN_CHECK = re.compile(r'\bpip3?\s+install\b.*&&\s*pip3?\s+check\b')
 # One arm of a shell case statement: the pattern on its own line, then the body up to its ';;'.
 CASE_ARM = re.compile(r'^\s*(\w+)\)\n(.*?)^\s*;;', re.MULTILINE | re.DOTALL)
 
-# The tag of the bgutil provider server's image in compose.example.yaml.
+# The tag of the bgutil provider server's image in compose.example.yaml, and its digest.
 PROVIDER_IMAGE = re.compile(
-    r'^\s*image:\s*brainicism/bgutil-ytdlp-pot-provider:(\S+)\s*$', re.MULTILINE
+    r'^\s*image:\s*brainicism/bgutil-ytdlp-pot-provider:([^@\s]+)(@sha256:[0-9a-f]{64})?\s*$',
+    re.MULTILINE,
 )
 
 
@@ -227,8 +228,15 @@ def test_ytdlp_default_extra_is_pinned_to_accepted_versions():
 # so a plugin update fails here until it moves the server too. The plugin refuses a server of
 # another major release and warns about any other difference.
 def test_example_provider_matches_the_plugin():
-    tags = PROVIDER_IMAGE.findall(repo_text('compose.example.yaml'))
-    assert tags == [pinned_versions()['bgutil-ytdlp-pot-provider']]
+    images = PROVIDER_IMAGE.findall(repo_text('compose.example.yaml'))
+    assert [tag for tag, _ in images] == [pinned_versions()['bgutil-ytdlp-pot-provider']]
+
+
+# The provider image is pinned by digest too, as the Dockerfile's images are, so a tag moved to
+# another image never reaches a host that copies the example.
+def test_example_provider_is_pinned_by_digest():
+    images = PROVIDER_IMAGE.findall(repo_text('compose.example.yaml'))
+    assert images and all(digest for _, digest in images)
 
 
 # Every FROM names its image by content digest, so a rebuild cannot pick up a different image
