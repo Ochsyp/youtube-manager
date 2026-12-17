@@ -118,7 +118,6 @@ any other database or driver at start.
 yt-dlp takes its proxy from `HTTP_PROXY` and `HTTPS_PROXY`. It reaches the hosts that
 `NO_PROXY` names directly, such as the bgutil provider.
 
-- `NO_PROXY` must cover Jellyfin and the bgutil provider.
 - With `HTTPS_PROXY` unset, yt-dlp also uses `HTTP_PROXY` for HTTPS. Set both, so every HTTPS
   client in the image uses the proxy.
 

@@ -11,8 +11,9 @@ describes.
 
 - Repository standard 2.2.1: the copies and blocks of this release.
   ([#77](https://github.com/Ochsyp/youtube-manager/pull/77))
-- The documents are shorter and easier to follow. Deployment, and backups with migrations, have
-  their own pages under docs/. ([#78](https://github.com/Ochsyp/youtube-manager/pull/78))
+- The documents are shorter and easier to follow; deployment and backups have pages under docs/.
+  The writing check now fails a pull request that breaks the rules.
+  ([#78](https://github.com/Ochsyp/youtube-manager/pull/78))
 
 ### Fixed
 

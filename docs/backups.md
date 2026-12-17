@@ -63,12 +63,12 @@ flowchart TD
    fails is rolled back: the database stays at the last step that completed, and the web UI does
    not start.
 3. The log names the copy, and each table's row count before and after.
-4. The worker waits up to 300 seconds for the web UI to finish. Then it exits with status 1, so a
-   restart policy brings it back.
+4. The worker waits up to 300 seconds for the web UI to finish. Only if the web UI has not
+   finished by then does the worker exit with status 1, so a restart policy brings it back.
 
 > **Warning:** every start that migrates needs free space on the `/app/data` volume for that
 > copy. If the copy cannot be written, nothing is migrated: the web UI logs an ERROR and does not
-> start, and the worker exits after its 300-second wait.
+> start, and the worker exits when its 300-second wait runs out.
 
 ## Older releases on a newer database
 
@@ -103,7 +103,8 @@ docker compose -f compose.example.yaml stop
    > **Warning:** to undo an update, take the `youtube-pre-v…` copy that the update made, not a
    > daily snapshot: one taken after the update holds the migrated schema.
 
-4. To go back to the release the copy came from, set `YTM_VERSION` in `.env` to that release.
+4. To go back to the release the copy came from, set `YTM_VERSION` in `.env` to that release: the
+   line you wrote down before the update ([Update](../README.md#update), step 2).
 
    > **Warning:** a copy from an older schema is migrated again by a newer release, after its own
    > pre-migration copy. Set the older release first if you restore the copy to undo an update.

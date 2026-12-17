@@ -49,15 +49,17 @@ The example runs a web container and a worker from the same image, next to the b
    > ([Stopping](docs/deployment.md#retries-and-stops)).
 
 2. Make the library and staging folders writable for the user the containers run as, `PUID` and
-   `PGID` (default 1000). The containers do not change the owner of these folders. For new
-   folders beside the example:
+   `PGID` (default 1000). The containers do not change the owner of these folders.
+
+   For an existing library, do not run the block below on it. Set `PUID` and `PGID` in the
+   example to the library's owner, and create the staging folder owned by those ids.
+
+   For new folders beside the example:
 
 ```sh
 mkdir -p library staging && sudo chown 1000:1000 library staging
 ```
 
-   For an existing library, set `PUID` and `PGID` in the example to its owner instead, and use
-   those ids in the command above for the staging folder.
 3. Beside the example, write an `.env` file with the release to run. Every Compose command for
    this file needs it. The command below names the newest release when this README was written;
    it replaces an existing `.env`:
@@ -68,7 +70,10 @@ echo 'YTM_VERSION=1.2.6' > .env
 
    In production, pin the digest that the release notes list as well:
    `YTM_VERSION=X.Y.Z@sha256:<digest>`. A tag can be moved to another image; a digest cannot.
-4. Start it:
+4. Start it. First note the warning:
+
+   > **Warning:** the web UI has no login. Anyone who can reach it can use it. Keep it on a
+   > trusted network behind the reverse proxy, and add a login in the proxy if you need one.
 
 ```sh
 docker compose -f compose.example.yaml up -d
@@ -78,9 +83,6 @@ docker compose -f compose.example.yaml up -d
    port, or every POST gets 403 ([Reverse proxy](docs/deployment.md#reverse-proxy)).
 6. Back up the `/app/data` volume: it holds the database and its copies
    ([docs/backups.md](docs/backups.md)).
-
-> **Warning:** the web UI has no login. Anyone who can reach it can use it. Keep it on a trusted
-> network behind the reverse proxy, and add a login in the proxy if you need one.
 
 Each release is published as `ghcr.io/ochsyp/youtube-manager:X.Y.Z`. The tag `latest` moves with
 every release that is not a pre-release. [docs/deployment.md](docs/deployment.md) has the volumes,
@@ -110,20 +112,22 @@ Open the UI under the name the proxy serves it at.
 
 ## Update
 
-1. Read the release's section in [CHANGELOG.md](CHANGELOG.md) first. A major release lists what
-   the host has to change.
+1. Read the sections in [CHANGELOG.md](CHANGELOG.md) of every release between yours and the new
+   one, not only the new one's. A major release lists what the host has to change.
 
-   > **Warning:** if that section has a `Migration (cannot be rolled back)` part, the previous
-   > release cannot run on the migrated database. Going back then needs the database copy from
-   > before the update ([Restore](docs/backups.md#restore)).
+   > **Warning:** if one of those sections has a `Migration (cannot be rolled back)` part, the
+   > previous release cannot run on the migrated database. Going back then needs the database
+   > copy from before the update ([Restore](docs/backups.md#restore)).
 
-2. Make sure the `/app/data` volume has free space for a copy of the database. A release with a
+2. Write down the `YTM_VERSION` line of your `.env`. A way back needs it: step 5 replaces it, and
+   the database copy names schema versions, not releases.
+3. Make sure the `/app/data` volume has free space for a copy of the database. A release with a
    newer schema copies it before it migrates, and does not start without the copy.
-3. Compare the `bgutil-provider` image in the release's `compose.example.yaml`, at
+4. Compare the `bgutil-provider` image in the release's `compose.example.yaml`, at
    `https://github.com/Ochsyp/youtube-manager/blob/vX.Y.Z/compose.example.yaml`, with your copy. If
    the release names a newer one, set it in your copy too
    ([The bgutil provider](#the-bgutil-provider)).
-4. Set `YTM_VERSION` in `.env` to the new release, with its digest, and run:
+5. Set `YTM_VERSION` in `.env` to the new release, with its digest, and run:
 
 ```sh
 docker compose -f compose.example.yaml up -d
@@ -131,8 +135,8 @@ docker compose -f compose.example.yaml up -d
 
    It pulls the images and recreates the containers together.
 
-Going back to the previous release works the same way, unless the warning in step 1 applies. To
-try an update on a copy of the database first, see
+Going back to the previous release works the same way, with the line from step 2, unless the
+warning in step 1 applies. To try an update on a copy of the database first, see
 [Rehearse an upgrade](docs/backups.md#rehearse-an-upgrade).
 
 ## What can go wrong

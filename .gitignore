@@ -1,4 +1,4 @@
-# Secrets and Compose's .env (README.md, Install).
+# Secrets and Compose's .env (README.md, Install; docs/deployment.md, Settings).
 .env*
 
 # Runtime state a run from this checkout can leave in the tree: the SQLite

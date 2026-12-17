@@ -144,8 +144,9 @@ python3.13 -m venv .venv && .venv/bin/python -m pip install --require-hashes -r 
 ```
 
 Run the install again after a pull request changes a requirements file: a test fails when the
-installed yt-dlp differs from its pin. With [uv](https://docs.astral.sh/uv/), also on Windows, one
-line fetches a standalone CPython 3.13 and runs the suite without a virtual environment:
+installed yt-dlp differs from its pin. With [uv](https://docs.astral.sh/uv/), one line fetches a
+standalone CPython 3.13 and runs the suite without a virtual environment. No system Python is
+needed, so on Windows it also sidesteps the Microsoft Store Python:
 
 ```sh
 uv run --no-project --python 3.13 --with-requirements requirements.txt --with-requirements requirements-dev.txt python -m pytest -q
