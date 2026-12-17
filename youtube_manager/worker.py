@@ -625,9 +625,6 @@ def run_command(command: list[str], timeout: int = COMMAND_TIMEOUT_SECONDS) -> s
 # Whether process group `pgid` still has a member that is not a zombie. Reads /proc where it
 # exists, as in the image, since a zombie that tini has yet to reap still counts for killpg.
 def group_has_live_members(pgid: int) -> bool:
-    # Windows, where only the tests run, has no process groups to look into.
-    if not hasattr(os, 'killpg'):
-        return False
     proc = Path('/proc')
     if not proc.is_dir():
         try:
@@ -669,12 +666,11 @@ def terminate_process_group(process: subprocess.Popen) -> None:
     # Only a group of yt-dlp's own, which start_new_session gives every call, is ever signalled.
     # killpg(0) would hit this worker's own group and killpg(-1) pid 1; a real Popen never has
     # such a pid, a stand-in in a test can.
-    if process.pid <= 1 or (hasattr(os, 'getpgrp') and process.pid == os.getpgrp()):
+    if process.pid <= 1 or process.pid == os.getpgrp():
         process.poll()
         return
     # The group id stays reserved while the group has a live member, so this signals no stranger;
-    # once it is empty there is nothing to signal. Checked before the loop names SIGKILL, which
-    # Windows, where the tests also call this, lacks.
+    # once it is empty there is nothing to signal.
     if process.poll() is not None and not group_has_live_members(process.pid):
         return
     for sig in (signal.SIGTERM, signal.SIGKILL):
@@ -2864,6 +2860,9 @@ def download_video(job: Download) -> None:
     if actual_media_path:
         log(f'Job {job.id}: existing downloaded media found at {actual_media_path}, marking completed')
         record_completed_download(job, actual_media_path)
+        # The row that downloaded the file may have kept the id's leftovers for this one, while it
+        # was still queued; this row is the last to need them.
+        remove_cancelled_leftovers(job)
         finalize_after_download(job)
         return
 

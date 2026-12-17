@@ -79,8 +79,8 @@ echo 'YTM_VERSION=1.2.6' > .env
 docker compose -f compose.example.yaml up -d
 ```
 
-5. Put a reverse proxy in front of the UI. It must pass on the browser's `Host` header with its
-   port, or every POST gets 403 ([Reverse proxy](docs/deployment.md#reverse-proxy)).
+5. Put a reverse proxy in front of the UI, set up as
+   [Reverse proxy](docs/deployment.md#reverse-proxy) says.
 6. Back up the `/app/data` volume: it holds the database and its copies
    ([docs/backups.md](docs/backups.md)).
 

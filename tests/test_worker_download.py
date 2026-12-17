@@ -52,8 +52,7 @@ class FinishedProcess:
 
 
 # Run every 'yt-dlp' command, Popen and subprocess.run alike, as the fake under this interpreter, so
-# the real argv reaches it on Windows too. The process is reaped, not signalled (no killpg on
-# Windows), and nothing is organized. Mode 'complete' unless a test sets YTDLP_FAKE_MODE itself.
+# the real argv reaches it. The process is reaped, not signalled, and nothing is organized. Mode 'complete' unless a test sets YTDLP_FAKE_MODE itself.
 @pytest.fixture
 def fake_ytdlp(monkeypatch: pytest.MonkeyPatch) -> None:
     real_popen = subprocess.Popen
@@ -406,4 +405,23 @@ def test_partial_under_the_uncut_name_is_removed_after_success(fake_ytdlp, db, m
     final = library.staging / f'{"c" * 150} [{VIDEO_ID}].mp4'
     assert stored(db, job.id).filename == str(final)
     assert final.exists() and final.with_name(final.stem + '.info.json').exists()
+    assert not partial.exists()
+
+
+# Two rows for one video: the first to finish keeps the id's leftovers while the second is still
+# queued, and the second, which adopts the finished file, removes them. None stays for good.
+def test_leftovers_kept_for_a_queued_duplicate_go_when_it_adopts_the_file(fake_ytdlp, db, make_job, library):
+    first = make_job(youtube_id=VIDEO_ID)
+    second = make_job(youtube_id=VIDEO_ID, status='queued')
+    partial = STAGING_TEMP / f'Older name [{VIDEO_ID}].f137.mp4.part'
+    touch_all(partial)
+
+    worker.download_video(first)
+    assert partial.exists()
+
+    worker.download_video(second)
+
+    final = library.staging / f'Fake Video [{VIDEO_ID}].mp4'
+    assert stored(db, second.id).filename == str(final)
+    assert stored(db, second.id).status == 'completed'
     assert not partial.exists()

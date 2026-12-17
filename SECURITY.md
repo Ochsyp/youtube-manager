@@ -44,10 +44,9 @@ It does refuse requests that other web pages make through a visitor's browser:
   (inline scripts and styles allowed), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
   and same-origin Referrer and Cross-Origin-Resource policies.
 
-None of this stops a client on the network that sends the right headers itself. So:
-
-- publish the container's port only to the reverse proxy;
-- let the proxy admit only the clients and probes that should reach it.
+None of this stops a client on the network that sends the right headers itself. So the reverse
+proxy must be the only way to the container's port: README, Install, and
+`docs/deployment.md`, Reverse proxy, say how.
 
 A client that reaches the port directly gets 400 unless `YTM_ALLOWED_HOSTS` lists the address it
 uses.
@@ -100,18 +99,12 @@ How the seal protects the hosts:
 
 ## Image and release checks
 
-- CI builds the image for amd64 and arm64 on every pull request and on main, and smoke-tests each
-  build with `ci/image-smoke`.
-- A merged release pull request builds the release image without the layer cache. The packages
-  the Dockerfile installs come from that day's Debian archive. The base image is as current as
-  its pinned digest, which Dependabot moves weekly. The image is pushed by digest only, after both
-  builds pass the smoke test, with provenance and an SBOM, and attested by digest. The draft
-  release names that digest.
-- GitHub creates the tag `vX.Y.Z` when the maintainer publishes the release, and only then do
-  the tags `X.Y.Z` and `latest` point at the digest. The maintainer's signature is the seal
-  `seal/vX.Y.Z`, not the release tag.
-- Dependabot checks the exact pins in `requirements.txt` daily, and offers each update as soon as
-  it is published. It also keeps deno current.
+- CI builds and smoke-tests the image on every pull request and on main. A release image is
+  pushed by digest only, with provenance and an SBOM, and attested by that digest.
+  `CONTRIBUTING.md`, Checks, Release contract and Releasing, says how.
+- The maintainer's signature is the seal `seal/vX.Y.Z`, not the release tag.
+- Dependabot checks the pins in `requirements.txt` daily, and the base images, deno and the
+  provider image weekly.
 
 <!-- standard:begin automated-checks -->
 ## Automated checks

@@ -51,7 +51,6 @@ def stored(db, job_id: int) -> Download:
 # A format stream left in staging by an older layout, and a fresh one from a download that fails,
 # are never adopted: the failed run stays failed, its stream sits in .incomplete, and the next
 # run completes with the merged file yt-dlp reports.
-@pytest.mark.posix
 def test_leftover_format_fragment_not_adopted_end_to_end(ytdlp_on_path, db, make_job, library, monkeypatch):
     leftover = library.staging / f'Fake Video [{VIDEO_ID}].f137.mp4'
     leftover.write_bytes(b'old stream')
@@ -102,7 +101,6 @@ def stops_within(pid: int, seconds: float) -> bool:
 
 # A stop asked for during a lookup that prints nothing ends it within about two seconds, with
 # ShutdownRequested, instead of waiting out the lookup's timeout.
-@pytest.mark.posix
 def test_stop_ends_a_stalled_lookup(ytdlp_on_path, monkeypatch):
     monkeypatch.setenv('YTDLP_FAKE_MODE', 'stall')
     timer = threading.Timer(0.5, worker._shutdown.set)
@@ -119,7 +117,6 @@ def test_stop_ends_a_stalled_lookup(ytdlp_on_path, monkeypatch):
 
 # A lookup that runs out of time is ended with every process it started: the child it forked,
 # as yt-dlp forks deno or ffmpeg, stops too.
-@pytest.mark.posix
 def test_lookup_timeout_ends_its_child(ytdlp_on_path, tmp_path, monkeypatch):
     pid_file = tmp_path / 'child.pid'
     monkeypatch.setenv('YTDLP_FAKE_MODE', 'spawn-child')
@@ -134,7 +131,6 @@ def test_lookup_timeout_ends_its_child(ytdlp_on_path, tmp_path, monkeypatch):
 
 # A yt-dlp that ignores SIGTERM is killed with SIGKILL after PROCESS_KILL_TIMEOUT_SECONDS, which
 # leaves the worker time to put its job back within Docker's default 10 s stop.
-@pytest.mark.posix
 def test_ignored_sigterm_is_followed_by_sigkill_within_5_s(ytdlp_on_path, monkeypatch):
     monkeypatch.setenv('YTDLP_FAKE_MODE', 'ignore-sigterm')
     started = time.monotonic()
@@ -149,7 +145,6 @@ def test_ignored_sigterm_is_followed_by_sigkill_within_5_s(ytdlp_on_path, monkey
 # A yt-dlp that finished its file, closed its output and never exits is ended within seconds of a
 # stop. The job goes back in the queue with its retries as they were, and the next run adopts the
 # finished file instead of downloading it again.
-@pytest.mark.posix
 def test_stop_ends_a_yt_dlp_that_closed_its_output(ytdlp_on_path, db, make_job, library, monkeypatch):
     job = make_job(youtube_id=VIDEO_ID, title='Fake Video', auto_retry_attempts=3)
     final = library.staging / f'Fake Video [{VIDEO_ID}].mp4'
@@ -205,7 +200,6 @@ def stop_once_started(marker_dir: Path, stopped_at: list) -> threading.Thread:
 # A stop during a lookup that hangs ends yt-dlp and the child it started, each by its SIGTERM,
 # within seconds. The job goes back in the queue with its retries as they were. The image smoke
 # test repeats this inside the built image.
-@pytest.mark.posix
 def test_stop_during_a_hanging_lookup_ends_the_whole_tree(
     ytdlp_on_path, db, make_job, library, tmp_path, monkeypatch,
 ):
@@ -235,7 +229,6 @@ def test_stop_during_a_hanging_lookup_ends_the_whole_tree(
 
 # A stop during a download that hangs, after the lookups answered, ends yt-dlp and its child the
 # same way, and the job goes back in the queue with its retries as they were.
-@pytest.mark.posix
 def test_stop_during_a_hanging_download_ends_the_whole_tree(
     ytdlp_on_path, db, make_job, library, tmp_path, monkeypatch,
 ):
@@ -288,7 +281,6 @@ def still_running(pids: list[int]) -> list[int]:
 # A lookup that runs out of time also ends a child of yt-dlp that ignores SIGTERM: SIGKILL follows
 # after PROCESS_KILL_TIMEOUT_SECONDS, so the call takes no longer than when yt-dlp itself ignores
 # SIGTERM.
-@pytest.mark.posix
 def test_lookup_timeout_ends_a_stubborn_child(ytdlp_on_path, stubborn_pids, monkeypatch):
     monkeypatch.setenv('YTDLP_FAKE_MODE', 'stubborn-child')
     started = time.monotonic()
@@ -303,7 +295,6 @@ def test_lookup_timeout_ends_a_stubborn_child(ytdlp_on_path, stubborn_pids, monk
 
 # A cancelled download ends a child of yt-dlp that ignores SIGTERM before download_video returns,
 # and the job ends cancelled.
-@pytest.mark.posix
 def test_cancel_ends_a_stubborn_child(ytdlp_on_path, stubborn_pids, db, make_job, library, monkeypatch):
     job = make_job(youtube_id=VIDEO_ID, title='Fake Video')
     monkeypatch.setenv('YTDLP_FAKE_MODE', 'stubborn-child-download')
@@ -331,7 +322,6 @@ def test_cancel_ends_a_stubborn_child(ytdlp_on_path, stubborn_pids, db, make_job
 
 # A child that yt-dlp leaves running when it exits by itself, here after a successful lookup, is
 # ended before run_command returns.
-@pytest.mark.posix
 def test_child_left_by_a_finished_lookup_is_ended(ytdlp_on_path, stubborn_pids, monkeypatch):
     monkeypatch.setenv('YTDLP_FAKE_MODE', 'stubborn-child-exit')
 
@@ -344,7 +334,6 @@ def test_child_left_by_a_finished_lookup_is_ended(ytdlp_on_path, stubborn_pids, 
 
 # The same for a download that completes: the children its lookup and its download left are
 # ended, and the job completes.
-@pytest.mark.posix
 def test_children_left_by_a_finished_download_are_ended(
     ytdlp_on_path, stubborn_pids, db, make_job, library, monkeypatch,
 ):
@@ -361,7 +350,6 @@ def test_children_left_by_a_finished_download_are_ended(
 # A process whose pid names no group of its own is never signalled, running or not: killpg(0) is
 # the caller's own group, killpg(-1) reaches pid 1, and pid 1 and the caller's group are not
 # yt-dlp's. Stand-ins in tests carry such pids; os.killpg is replaced, so a failure signals nothing.
-@pytest.mark.posix
 @pytest.mark.parametrize('running', [False, True])
 @pytest.mark.parametrize('pid', [0, -1, 1, 'own group'])
 def test_terminate_never_signals_a_group_that_is_not_yt_dlps(monkeypatch, pid, running):

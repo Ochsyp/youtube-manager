@@ -1,7 +1,7 @@
 # -------------------------------------------------------
 # Organizer show tests
 #
-# The library layout the README promises for playlists and channels: a show folder with
+# The library layout the organizer builds for playlists and channels: a show folder with
 # tvshow.nfo and posters, each video an episode in "Season 01" with its NFO and thumbnail beside
 # it. Covers a playlist's episode, a playlist under a subscribed channel's folder, a channel-
 # grouped video, the wait for an episode number, the refile when a show's folder moves, and the

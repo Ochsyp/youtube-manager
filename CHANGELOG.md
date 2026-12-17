@@ -14,9 +14,14 @@ describes.
 - The documents are shorter and easier to follow; deployment and backups have pages under docs/.
   The writing check now fails a pull request that breaks the rules.
   ([#78](https://github.com/Ochsyp/youtube-manager/pull/78))
+- compose.example.yaml pins the bgutil provider image by digest as well, and Dependabot moves the
+  digest. The tests no longer carry Windows skips; they run on Linux, as CI runs them.
+  ([#80](https://github.com/Ochsyp/youtube-manager/pull/80))
 
 ### Fixed
 
+- A partial download kept for a second row of the same video is removed once that row finds the
+  finished file. ([#80](https://github.com/Ochsyp/youtube-manager/pull/80))
 - A video with a very long title, such as 80 Chinese characters, downloads instead of failing
   with "File name too long". Staging names cut the title to 150 bytes; retry such a failed job.
   ([#79](https://github.com/Ochsyp/youtube-manager/pull/79))
