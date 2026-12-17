@@ -56,7 +56,8 @@ The example runs a web container and a worker from the same image, next to the b
 mkdir -p library staging && sudo chown 1000:1000 library staging
 ```
 
-   For an existing library, set `PUID` and `PGID` in the example to its owner instead.
+   For an existing library, set `PUID` and `PGID` in the example to its owner instead, and use
+   those ids in the command above for the staging folder.
 3. Beside the example, write an `.env` file with the release to run. Every Compose command for
    this file needs it. The command below names the newest release when this README was written;
    it replaces an existing `.env`:

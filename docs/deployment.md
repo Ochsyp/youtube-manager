@@ -102,9 +102,8 @@ All settings are environment variables.
 
 `LIBRARY_SENTINEL` names a file on the library disk, as the container sees it, such as
 `/media/.library-mounted`. With the example's volumes, that file is `library/.library-mounted` on
-the host. While the
-file is missing, the organizer files nothing and logs ERROR at most once an hour. So a library
-disk that is not mounted gets no files.
+the host. While the file is missing, the organizer files nothing and logs ERROR at most once an
+hour. So a library disk that is not mounted gets no files.
 
 > **Warning:** create the file before you set the variable, or nothing is filed.
 
