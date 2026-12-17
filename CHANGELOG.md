@@ -9,7 +9,7 @@ describes.
 
 ## [1.2.7] - 2026-12-17
 
-A patch release: videos with very long titles download again, and yt-dlp is newer, so downloads
+A patch release: videos with very long titles now download, and yt-dlp is newer, so downloads
 keep working as YouTube changes. It changes no setting, volume or schema, so nothing has to change
 on a host and going back to 1.2.6 needs no step. The bgutil plugin stays at 2.0.2, so the PO-token
 provider stays at 2.0.2; `compose.example.yaml` now pins it by digest as well, which a host's copy
