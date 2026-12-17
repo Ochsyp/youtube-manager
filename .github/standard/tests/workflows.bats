@@ -252,7 +252,9 @@ contract() {
     [[ $got == "$jobs" ]] || { printf '%s: jobs %s, not %s\n' "${file##*/}" "$got" "$jobs" >&2; bad=1; }
     got=$(perm_map "$flat" permissions)
     [[ $got == "$top" ]] || { printf '%s: top-level permissions %s, not %s\n' "${file##*/}" "$got" "$top" >&2; bad=1; }
-    if grep -q -E $'^jobs\\.[^.]+\\.name\t' "$flat"; then
+    # A matrix job's name is its job id and the leg, as ci.yml's system job has it.
+    if grep -v -F -x -e $'jobs.system.name\tsystem (${{ matrix.arch }})' "$flat" |
+        grep -q -E $'^jobs\\.[^.]+\\.name\t'; then
         printf '%s: a job has a name, so its check is not its job id\n' "${file##*/}" >&2
         bad=1
     fi
@@ -276,10 +278,38 @@ contract_ci() {
         printf 'ci.yml: all-passed needs %s, not every other job\n' "$needs" >&2
         bad=1
     fi
+    # The system job runs once per architecture of CI_SYSTEM_ARCH, on the runner conf names, and
+    # each leg reports its own result.
+    if [[ $(flat "$1" | awk -F '\t' '$1 ~ /^jobs\.system\.(name|runs-on|strategy)/ ||
+        $1 == "jobs.standard.outputs.system-matrix"' | LC_ALL=C sort) != \
+        $'jobs.standard.outputs.system-matrix\t${{ steps.conf.outputs.system-matrix }}
+jobs.system.name\tsystem (${{ matrix.arch }})
+jobs.system.runs-on\t${{ matrix.runner }}
+jobs.system.strategy\t
+jobs.system.strategy.fail-fast\tfalse
+jobs.system.strategy.matrix\t
+jobs.system.strategy.matrix.include\t${{ fromJSON(needs.standard.outputs.system-matrix) }}' ]]; then
+        printf 'ci.yml: the system job does not run the matrix of system-matrix\n' >&2
+        bad=1
+    fi
     # The jobs that run the standard's suites see the release tags: release-meta.bats checks a
     # repository against its tags, and without them a published release looks as if it waits.
+    # The full history also holds the merge base that doc-check --changed needs.
     if [[ $(flat "$1" | awk -F '\t' '$1 == "jobs.standard.steps.0.with.fetch-depth" { print $2 }') != 0 ]]; then
         printf 'ci.yml: the standard job checks out without the history and the tags\n' >&2
+        bad=1
+    fi
+    # On a pull request doc-check shows only what it changed, against the base it is merged into;
+    # elsewhere every finding, as warnings, so that an old one never stops main or a release.
+    if ! flat "$1" | awk -F '\t' '
+            $1 ~ /^jobs\.standard\.steps\.[0-9]+\.env\.BASE$/ &&
+                $2 == "${{ github.event.pull_request.base.sha }}" { split($1, p, "."); base[p[4]] = 1 }
+            $1 ~ /^jobs\.standard\.steps\.[0-9]+\.run$/ &&
+                $2 ~ /^\.github\/standard\/bin\/doc-check --changed "\$BASE"$/ { split($1, p, "."); run[p[4]] = 1 }
+            $1 ~ /^jobs\.standard\.steps\.[0-9]+\.run$/ &&
+                $2 ~ /^\.github\/standard\/bin\/doc-check --warn$/ { split($1, p, "."); warn[p[4]] = 1 }
+            END { for (i in run) if ((i in base) && (i in warn)) ok = 1; exit !ok }'; then
+        printf 'ci.yml: doc-check does not show only what a pull request changed, and the rest as warnings\n' >&2
         bad=1
     fi
     if [[ $(flat "$1" | awk -F '\t' '$1 == "jobs.test.steps.0.with.fetch-tags" { print $2 }') != true ]]; then
@@ -510,6 +540,26 @@ checked_workflows() {
         "$WF/ci.yml" > "$FIX/needs.yml"
     run contract_ci "$FIX/needs.yml"
     [ "$status" -eq 1 ]
+    sed 's/^      fail-fast: false$/      fail-fast: true/' "$WF/ci.yml" > "$FIX/fail-fast.yml"
+    run contract_ci "$FIX/fail-fast.yml"
+    [ "$status" -eq 1 ]
+    [[ $output == *"the system job does not run the matrix of system-matrix"* ]]
+    sed 's/^    runs-on: \${{ matrix.runner }}$/    runs-on: ubuntu-26.04/' "$WF/ci.yml" > "$FIX/runner.yml"
+    run contract_ci "$FIX/runner.yml"
+    [ "$status" -eq 1 ]
+    [[ $output == *"the system job does not run the matrix of system-matrix"* ]]
+    sed 's/^    name: system (\${{ matrix.arch }})$/    name: system tests/' "$WF/ci.yml" > "$FIX/system-name.yml"
+    run contract_ci "$FIX/system-name.yml"
+    [ "$status" -eq 1 ]
+    [[ $output == *"a job has a name"* ]]
+    sed 's/doc-check --changed "\$BASE"$/doc-check/' "$WF/ci.yml" > "$FIX/all-findings.yml"
+    run contract_ci "$FIX/all-findings.yml"
+    [ "$status" -eq 1 ]
+    [[ $output == *"doc-check does not show only what a pull request changed"* ]]
+    sed 's/doc-check --warn$/doc-check/' "$WF/ci.yml" > "$FIX/main-fails.yml"
+    run contract_ci "$FIX/main-fails.yml"
+    [ "$status" -eq 1 ]
+    [[ $output == *"and the rest as warnings"* ]]
     grep -v -E '^ +fetch-tags: true$' "$WF/ci.yml" > "$FIX/tagless.yml"
     run contract_ci "$FIX/tagless.yml"
     [ "$status" -eq 1 ]

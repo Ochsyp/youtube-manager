@@ -1,8 +1,10 @@
 # CI of the repository standard: the same file in every repository (.github/standard/MANIFEST);
 # change it in repo-standard, never here. standard checks the standard's copies, the privacy rules
-# over the tree, VERSION, CHANGELOG.md and the pull request, and says what the other jobs run.
-# lint, test and system run this repository's ci/<stage>; image builds and smoke-tests the
-# container image; hooks-windows runs the hook tests in Git Bash where minutes are free.
+# over the tree, the documents, VERSION, CHANGELOG.md and the pull request, and says what the other
+# jobs run.
+# lint, test and system run this repository's ci/<stage>, system once per architecture in
+# CI_SYSTEM_ARCH; image builds and smoke-tests the container image; hooks-windows runs the hook
+# tests in Git Bash where minutes are free.
 # all-passed is the check a ruleset requires. Actions are pinned to commit SHAs.
 name: ci
 
@@ -44,6 +46,7 @@ jobs:
       lint: ${{ steps.conf.outputs.lint }}
       test: ${{ steps.conf.outputs.test }}
       system: ${{ steps.conf.outputs.system }}
+      system-matrix: ${{ steps.conf.outputs.system-matrix }}
       python: ${{ steps.conf.outputs.python }}
       ps-modules: ${{ steps.conf.outputs.ps-modules }}
       image: ${{ steps.conf.outputs.image }}
@@ -83,6 +86,19 @@ jobs:
       - run: .github/standard/bin/no-skips "$RUNNER_TEMP"/*.tap
       - name: Privacy rules over the tree
         run: sh .githooks/privacy-scan --tracked
+      # On a pull request only what it changed, against its base: fetch-depth 0 holds the merge
+      # base. Elsewhere every finding, as warnings: text reaches main only through a pull request,
+      # and an old finding must not stop a release.
+      - name: The documents keep to docs/writing.md (on a pull request, its own findings only)
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ $EVENT == pull_request ]]; then
+            .github/standard/bin/doc-check --changed "$BASE"
+          else
+            .github/standard/bin/doc-check --warn
+          fi
       - name: VERSION, CHANGELOG.md and the release tags
         env:
           EVENT: ${{ github.event_name }}
@@ -153,10 +169,16 @@ jobs:
           .github/standard/bin/install-tools "${modules[@]}"
       - run: .github/standard/bin/run-stage test
 
+  # One leg per architecture of CI_SYSTEM_ARCH, each with its own result; conf names the runners.
   system:
     needs: standard
     if: needs.standard.outputs.system == 'true'
-    runs-on: ubuntu-26.04
+    name: system (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.standard.outputs.system-matrix) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       contents: read

@@ -18,8 +18,8 @@ set -euo pipefail
 
 readonly BATS_VERSION=1.13.0
 readonly BATS_COMMIT=3bca150ec86275d6d9d5a4fd7d48ab8b6c6f3d87
-readonly SHELLCHECK_VERSION=0.11.0
-readonly SHELLCHECK_SHA256=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+readonly SHELLCHECK_VERSION=0.12.0
+readonly SHELLCHECK_SHA256=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
 readonly ACTIONLINT_VERSION=1.7.12
 readonly ACTIONLINT_SHA256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
 readonly HADOLINT_VERSION=2.15.1
@@ -51,9 +51,13 @@ bin="$root/bin"
 modules="$root/modules"
 mkdir -p "$bin"
 
-# Download URL to FILE and check it against SHA256.
+# Download URL to FILE and check it against SHA256. A refused download (a 403 or 404) is retried
+# like a timeout or a 5xx, since a host sometimes refuses a runner for a moment; a wrong version
+# still fails, a few seconds later. Each retry waits 2 seconds, or longer when the host asks for
+# it (Retry-After). --retry-all-errors needs curl 7.71.0 or later.
 fetch() {
-    curl --fail --silent --show-error --location --retry 3 --output "$2" "$1" ||
+    curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 2 \
+        --output "$2" "$1" ||
         fail "cannot download $1"
     printf '%s  %s\n' "$3" "$2" | sha256sum --check --strict --quiet ||
         fail "$1 does not match its pinned SHA-256"
@@ -66,13 +70,17 @@ linux_x86_64() {
 }
 
 install_bats() {
-    local dir="$root/bats-core-$BATS_VERSION"
+    local dir="$root/bats-core-$BATS_VERSION" changes
     if [[ ! -d $dir ]]; then
         git -c advice.detachedHead=false clone --quiet --depth 1 --branch "v$BATS_VERSION" \
             https://github.com/bats-core/bats-core.git "$dir" || fail "cannot clone bats-core"
     fi
     [[ $(git -C "$dir" rev-parse HEAD) == "$BATS_COMMIT" ]] ||
         fail "bats-core v$BATS_VERSION is not at the pinned commit"
+    # Outside Actions the folder is shared and kept, so a file changed in it would run as bats.
+    changes=$(git -C "$dir" status --porcelain --untracked-files=all) ||
+        fail "cannot read the state of bats-core in $dir; remove that folder"
+    [[ -z $changes ]] || fail "bats-core v$BATS_VERSION in $dir has changes; remove that folder"
     # A small launcher, since bats finds its libexec next to its own script.
     printf '#!/bin/bash\nexec "%s/bin/bats" "$@"\n' "$dir" > "$bin/bats"
     chmod +x "$bin/bats"
@@ -80,13 +88,14 @@ install_bats() {
 }
 
 install_shellcheck() {
-    local archive="shellcheck-v$SHELLCHECK_VERSION.linux.x86_64.tar.xz"
+    local archive="shellcheck-v$SHELLCHECK_VERSION.linux.x86_64.tar.xz" out
     linux_x86_64 shellcheck
     fetch "https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/$archive" \
         "$root/$archive" "$SHELLCHECK_SHA256"
     tar -xJf "$root/$archive" -C "$root"
     install -m 0755 "$root/shellcheck-v$SHELLCHECK_VERSION/shellcheck" "$bin/shellcheck"
-    "$bin/shellcheck" --version | grep -q -x "version: $SHELLCHECK_VERSION" ||
+    out=$("$bin/shellcheck" --version) || fail "shellcheck does not run"
+    grep -q -x "version: $SHELLCHECK_VERSION" <<< "$out" ||
         fail "shellcheck reports another version"
 }
 
@@ -101,21 +110,25 @@ install_actionlint() {
 }
 
 install_hadolint() {
+    local out
     linux_x86_64 hadolint
     fetch "https://github.com/hadolint/hadolint/releases/download/v$HADOLINT_VERSION/hadolint-linux-x86_64" \
         "$root/hadolint" "$HADOLINT_SHA256"
     install -m 0755 "$root/hadolint" "$bin/hadolint"
-    "$bin/hadolint" --version | grep -q -F "$HADOLINT_VERSION" ||
+    out=$("$bin/hadolint" --version) || fail "hadolint does not run"
+    grep -q -F "$HADOLINT_VERSION" <<< "$out" ||
         fail "hadolint reports another version"
 }
 
 install_gitleaks() {
-    local archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+    local archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" out
     linux_x86_64 gitleaks
     fetch "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/$archive" \
         "$root/$archive" "$GITLEAKS_SHA256"
     tar -xzf "$root/$archive" -C "$bin" gitleaks
-    "$bin/gitleaks" version | grep -q -F "$GITLEAKS_VERSION" || fail "gitleaks reports another version"
+    out=$("$bin/gitleaks" version) || fail "gitleaks does not run"
+    grep -q -F "$GITLEAKS_VERSION" <<< "$out" ||
+        fail "gitleaks reports another version"
 }
 
 # Fail unless this is Windows: the module $1 runs under Windows PowerShell 5.1 only.

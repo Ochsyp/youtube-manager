@@ -7,6 +7,11 @@ describes.
 
 ## [Unreleased]
 
+### Changed
+
+- Repository standard 2.2.1: the copies and blocks of this release.
+  ([#77](https://github.com/Ochsyp/youtube-manager/pull/77))
+
 ### Fixed
 
 - Dependabot can update a package that both requirements files pin, such as certifi's CA bundle

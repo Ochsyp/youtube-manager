@@ -3,8 +3,9 @@
 # here. release-meta check and notes against synthetic VERSION files, CHANGELOG.md files and
 # tags: the states, the version and changelog rules, the pull request rules,
 # and its output. Then changelog-entry on synthetic pull requests: the CHANGELOG line a pull
-# request adds, its form, and the exceptions for a release, a draft fix and Dependabot. Last,
-# it tests the version rules and the -dev rule.
+# request adds, its form, and the exceptions for a release, a draft fix and Dependabot; and its
+# --push mode for pre-push, which checks only the form. Last, it tests the version rules and
+# the -dev rule.
 
 # The sh -c scripts are single-quoted, and bats runs each test in a subshell, both on purpose.
 # shellcheck disable=SC2016,SC2030,SC2031
@@ -430,17 +431,126 @@ entry() {
     [ "$status" -eq 1 ]
 }
 
-@test "changelog-entry holds the added lines to 100 columns and a trailing (phase N)" {
+@test "changelog-entry holds the added lines to 100 columns, and leaves internal codes to doc-check" {
     pr_start feat/x
     sed -i "s/^- A first feature\.\$/- A first feature.\n- $(printf 'w%.0s' {1..99})/" "$REPO/CHANGELOG.md"
     commit_pr
     entry feat/x
     [ "$status" -eq 1 ]
     [[ $stderr == *"CHANGELOG.md:12: a line the pull request adds is longer than 100 columns"* ]]
+    # A phase is no form it asks for any more; doc-check finds "phase 2" as an internal code.
     pr_start feat/y
     sed -i 's/^- A first feature\.$/- A first feature.\n- Built in phase 2 of the plan./' "$REPO/CHANGELOG.md"
     commit_pr
     entry feat/y
+    [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }
+    [ -z "$stderr" ]
+}
+
+# Build the branch $1 in $REPO as pr_start does, with main on a bare remote origin, so that
+# the hook mode finds origin/main.
+push_start() {
+    pr_start "$1"
+    add_remote
+}
+
+# Run changelog-entry --push in $REPO through bats `run` for the remote $1 (origin by default)
+# and the commit $2 (HEAD by default), as pre-push runs it.
+push_entry() {
+    run --separate-stderr sh -c \
+        'cd "$1" && exec bash .github/standard/bin/changelog-entry --push "$2" "$3"' \
+        sh "$REPO" "${1:-origin}" "${2:-HEAD}"
+}
+
+# Print a CHANGELOG line of 101 columns.
+long_line() {
+    printf -- '- %s' "$(printf 'w%.0s' {1..99})"
+}
+
+@test "changelog-entry --push holds the lines a pushed commit adds to 100 columns" {
+    push_start feat/x
+    sed -i "s/^- A first feature\.\$/- A first feature.\n$(long_line)/" "$REPO/CHANGELOG.md"
+    commit_pr
+    push_entry
     [ "$status" -eq 1 ]
-    [[ $stderr == *"CHANGELOG.md:12: name a phase only as a trailing \"(phase N)\""* ]]
+    [[ $stderr == *"changelog-entry: CHANGELOG.md:12: a line the pull request adds is longer than 100 columns"* ]]
+    # The pushed commit counts, not the work tree.
+    sed -i 's/^- w*$/- Short./' "$REPO/CHANGELOG.md"
+    push_entry
+    [ "$status" -eq 1 ]
+    commit_pr
+    push_entry
+    [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }
+    [ -z "$stderr" ]
+    sed -i 's/^- Short\.$/- Built in phase 2 of the plan./' "$REPO/CHANGELOG.md"
+    commit_pr
+    push_entry
+    [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }
+}
+
+@test "changelog-entry --push passes old lines, a release section, a branch without an entry, and a push without a base" {
+    pr_start feat/x
+    git -C "$REPO" switch -q main
+    sed -i "s/^- A first feature\.\$/$(long_line)/" "$REPO/CHANGELOG.md"
+    commit_pr
+    add_remote
+    git -C "$REPO" switch -q -C feat/x main
+    sed -i 's/^- w*$/&\n- A second feature (phase 2)/' "$REPO/CHANGELOG.md"
+    commit_pr
+    push_entry
+    [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }
+    git -C "$REPO" switch -q -C feat/y main
+    printf 'other\n' > "$REPO/notes.txt"
+    commit_pr
+    push_entry
+    [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }
+    git -C "$REPO" switch -q -C chore/release-1.0.0 main
+    write_version 1.0.0
+    changelog_first
+    commit_pr
+    push_entry
+    [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }
+    # No remote branch to compare with: a push to a URL, or a remote without main or master.
+    sed -i "s/^- The first release\\.\$/$(long_line)x/" "$REPO/CHANGELOG.md"
+    commit_pr
+    push_entry
+    [ "$status" -eq 1 ]
+    push_entry https://example.invalid/r.git
+    [ "$status" -eq 0 ]
+    [ -z "$stderr" ]
+    git -C "$REPO" remote remove origin
+    push_entry
+    [ "$status" -eq 0 ]
+    [ -z "$stderr" ]
+}
+
+@test "changelog-entry --push compares with the branch that the remote's HEAD names" {
+    push_start feat/x
+    sed -i "s/^- A first feature\.\$/$(long_line)/" "$REPO/CHANGELOG.md"
+    commit_pr
+    git -C "$REPO" update-ref refs/remotes/origin/trunk HEAD
+    push_entry
+    [ "$status" -eq 1 ]
+    git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+    push_entry
+    [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }
+    # A HEAD that names a branch the remote no longer has falls back to main.
+    git -C "$REPO" update-ref -d refs/remotes/origin/trunk
+    push_entry
+    [ "$status" -eq 1 ]
+}
+
+@test "changelog-entry --push needs a remote and a commit" {
+    local args
+    push_start feat/x
+    for args in '--push' '--push origin' '--push origin HEAD extra' '--other origin HEAD' \
+        '--push "" HEAD'; do
+        run --separate-stderr sh -c \
+            "cd \"\$1\" && exec bash .github/standard/bin/changelog-entry $args" sh "$REPO"
+        [ "$status" -eq 64 ] || { printf 'args: %s, status %s\n' "$args" "$status" >&2; return 1; }
+        [[ $stderr == *"usage: changelog-entry"* ]]
+    done
+    push_entry origin no-such-commit
+    [ "$status" -eq 2 ]
+    [[ $stderr == *"changelog-entry: no commit no-such-commit"* ]]
 }

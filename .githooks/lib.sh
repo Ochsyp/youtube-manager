@@ -54,8 +54,8 @@ refuse_branch() {
 }
 
 # Read .github/standard.conf from HEAD through .github/standard/bin/conf into cfg_role,
-# cfg_release_kind, cfg_rules and cfg_max_blob_kb, and into the files $std_tmp/allow and
-# $std_tmp/accept, one PRIVACY_ALLOW or PRIVACY_HISTORY_ACCEPT value per line. A staged or
+# cfg_release_kind, cfg_rules, cfg_max_blob_kb and cfg_doc_check, and into the files
+# $std_tmp/allow and $std_tmp/accept, one PRIVACY_ALLOW or PRIVACY_HISTORY_ACCEPT value per line. A staged or
 # uncommitted edit never counts, so it cannot loosen the checks of the commit it travels with.
 # Before the file's first commit the defaults apply. A committed file that does not parse gives
 # the strictest settings instead (every pack, no exemption), with a note.
@@ -87,6 +87,7 @@ std_load_config() {
     cfg_release_kind=
     cfg_rules=
     cfg_max_blob_kb=1024
+    cfg_doc_check=warn
     : > "$std_tmp/allow"
     : > "$std_tmp/accept"
     # shellcheck disable=SC2034 # the hooks read the cfg_ values.
@@ -96,6 +97,7 @@ std_load_config() {
             RELEASE_KIND=*) cfg_release_kind=${std_line#*=} ;;
             PRIVACY_RULES=*) cfg_rules=${std_line#*=} ;;
             MAX_BLOB_KB=*) cfg_max_blob_kb=${std_line#*=} ;;
+            DOC_CHECK=*) cfg_doc_check=${std_line#*=} ;;
             PRIVACY_ALLOW=*) printf '%s\n' "${std_line#*=}" >> "$std_tmp/allow" ;;
             PRIVACY_HISTORY_ACCEPT=*) printf '%s\n' "${std_line#*=}" >> "$std_tmp/accept" ;;
         esac

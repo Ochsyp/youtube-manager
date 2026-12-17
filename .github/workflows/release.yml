@@ -27,6 +27,8 @@ on:
       - .github/workflows/release.yml
       - .github/workflows/image.yml
       - '.github/standard/bin/release-*'
+      - .github/standard/bin/lib.bash
+      - .github/standard/bin/conf
       - 'ci/release-*'
   release:
     types: [published, edited]
@@ -73,9 +75,10 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          args=(--event "$EVENT")
-          [[ $EVENT != release ]] || args+=(--release "$TAG")
-          git tag --list 'v*' | .github/standard/bin/release-meta check "${args[@]}" >> "$GITHUB_OUTPUT"
+          args=(--event "$EVENT") below=()
+          # An edit of an older release checks out its tag, and the newer tags are not part of it.
+          [[ $EVENT != release ]] || args+=(--release "$TAG") below=(--merged HEAD)
+          git tag --list "${below[@]}" 'v*' | .github/standard/bin/release-meta check "${args[@]}" >> "$GITHUB_OUTPUT"
 
   dry-run:
     needs: meta

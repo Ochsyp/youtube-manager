@@ -2,7 +2,8 @@
 # hooks.bats of the repository standard: the same file in every repository; never edit it here.
 # The hooks as git runs them: the branch guards of pre-commit, pre-merge-commit and pre-push, the
 # tag rules of pre-push, the size guard, the denylist loader, and what the hooks scan: staged
-# content, path names, author and committer, the message, ref names and the pushed commits.
+# content, path names, author and committer, the message, ref names and the pushed commits; and
+# the form of the CHANGELOG lines a pushed branch adds.
 # Every value is synthetic; values that look private are built from fragments at run time.
 
 # The sh -c scripts are single-quoted, ~ stays literal in git config values, and bats runs each
@@ -583,6 +584,47 @@ named_home() {
     [[ $output == *"ci/pre-push ran for origin"* ]]
     [[ $output == *"ci/pre-push refused the push"* ]]
     [[ $output != *"read stdin"* ]]
+}
+
+@test "pre-push refuses a CHANGELOG line that breaks the form in the pushed commit, and passes it fixed" {
+    local head
+    head=$(printf '%s\n' '# Changelog' '' '## [Unreleased]' '' '- A first line.')
+    make_repo
+    stage CHANGELOG.md "$head"
+    commit_unchecked "docs: a changelog"
+    add_remote
+    git -C "$REPO" switch -q -c feat/example
+    stage CHANGELOG.md "$head"$'\n'"- $(printf 'w%.0s' {1..99})"
+    commit_unchecked "docs: a long line"
+    run_pre_push refs/heads/feat/example
+    [ "$status" -eq 1 ]
+    [[ $output == *"CHANGELOG.md:6: a line the pull request adds is longer than 100 columns"* ]]
+    [[ $output == *"changelog-entry refused the push"* ]]
+    # An edit that is not committed leaves the verdict as it is.
+    printf '%s\n' "$head" '- Short.' > "$REPO/CHANGELOG.md"
+    run_pre_push refs/heads/feat/example
+    [ "$status" -eq 1 ]
+    git -C "$REPO" add CHANGELOG.md
+    commit_unchecked "docs: a short line"
+    run_pre_push refs/heads/feat/example
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output" >&2; return 1; }
+}
+
+@test "pre-push leaves the CHANGELOG lines of a tag push to CI" {
+    local head
+    head=$(printf '%s\n' '# Changelog' '' '## [Unreleased]' '' '- A first line.')
+    make_repo
+    stage CHANGELOG.md "$head"
+    commit_unchecked "docs: a changelog"
+    add_remote
+    git -C "$REPO" switch -q -c feat/example
+    commit_config RELEASE_KIND=legacy
+    stage CHANGELOG.md "$head"$'\n'"- $(printf 'w%.0s' {1..99})"
+    commit_unchecked "docs: a long line"
+    run_pre_push refs/tags/v1.0.0
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output" >&2; return 1; }
+    run_pre_push refs/heads/feat/example
+    [ "$status" -eq 1 ]
 }
 
 @test "privacy-scan runs under dash" {

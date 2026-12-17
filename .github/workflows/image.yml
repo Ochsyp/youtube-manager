@@ -3,7 +3,8 @@
 # it with push false: it builds and loads each platform of IMAGE_PLATFORMS with the build argument
 # VERSION and runs ci/image-smoke on each. release.yml calls it with push true and the version: it
 # then also pushes one multi-platform index, untagged and by digest only, with provenance and an
-# SBOM and no cache, and uploads image.json, SHA256SUMS and notes.md as the release artifact.
+# SBOM, and uploads image.json, SHA256SUMS and notes.md as the release artifact. The push builds
+# again on the same builder, from the layers the smoke builds left there; it exports no cache.
 # BuildKit and the QEMU binfmt image are pinned by digest. The image is ghcr.io/ and the repository
 # in lower case, worked out at run time, so the file names no owner.
 name: image

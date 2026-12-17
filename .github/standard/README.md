@@ -15,21 +15,32 @@ sync.
 
 ## Sync
 
-`tools/sync` of repo-standard, run from a clone at a published release, writes that release's
-copies and blocks into this repository on a branch `chore/standard-X.Y.Z` and prints the pull
-request text. That pull request changes nothing else. A first adoption runs `tools/sync --init`;
-repo-standard's `CONTRIBUTING.md`, Adopting a repository, lists every step and the GitHub
-settings.
+`tools/sync` of repo-standard runs from a clone at a published release. It writes that release's
+copies and blocks into this repository's worktree, on a branch `chore/standard-X.Y.Z` that the
+maintainer makes from an up-to-date `main` first. It prints the pull request text. That pull
+request changes nothing else, except the config when it switches `VISIBILITY` or `SEAL` or moves
+off `RELEASE_KIND=legacy`.
+
+A first adoption runs `tools/sync --init`; repo-standard's `CONTRIBUTING.md`, Adopting a
+repository, lists every step and the GitHub settings.
 
 ## Test
 
 ```sh
-.github/standard/bin/install-tools bats
-bats .github/standard/tests/
+PATH=$(.github/standard/bin/install-tools bats):$PATH &&
+  bats .github/standard/tests/
 ```
 
-`install-tools` installs the pinned bats and prints its folder. In Git Bash on Windows, run the
-suites one file at a time, and leave `lint.bats` to Linux. CI runs them in the job `standard`.
+`install-tools` installs the pinned bats and prints its folder, which the first line puts on
+`PATH`; when it fails, no test runs with another bats.
+
+In Git Bash on Windows, run the suites one file at a time, and leave `lint.bats` to Linux. CI runs
+them in the job `standard`.
+`lint.bats` uses the ShellCheck on `PATH`, and notes when it is not the version CI runs. On Linux
+x86_64, `install-tools bats shellcheck` in the first line puts that version on `PATH` as well.
+
+`lint.bats` also holds every image in `ci/`, `.github/` and a root `Dockerfile` to its sha256
+digest; a `FROM` line may name `scratch` or an earlier stage.
 
 ## Rules
 
@@ -37,49 +48,79 @@ The rules that the copies hold this repository to. Tools and their error message
 
 ### The config
 
-`.github/standard.conf` is data, and only `bin/conf` reads it; nothing sources it. Each line is
-`KEY=value`, `#` starts a comment line, and a key appears once unless it repeats by design
-(`PRIVACY_ALLOW`, `PRIVACY_HISTORY_ACCEPT`, `VERSION_COPY`). `templates/standard.conf` in
-repo-standard lists every key with its default; without a `PRIVACY_RULES` line the `base` pack
-runs. `RELEASE_KIND=image` needs `IMAGE_PLATFORMS`, and `SEAL=yes` needs `VISIBILITY=public`. The
-hooks read the config from `HEAD`, so a change to it takes effect once it is committed.
+`.github/standard.conf` is data: only `bin/conf` reads it, and nothing sources it.
+
+- Each line is `KEY=value`, and `#` starts a comment line.
+- A key appears once, unless it repeats by design: `PRIVACY_ALLOW`, `PRIVACY_HISTORY_ACCEPT` and
+  `VERSION_COPY`.
+- `templates/standard.conf` in repo-standard lists every key with its default. Without a
+  `PRIVACY_RULES` line, the `base` pack runs.
+- `ROLE` is `consumer`, the default, or `source`, which only repo-standard has.
+- A profile is the group of a `MANIFEST` entry: `all`, `release`, `mit`, `public`, `private` or
+  `seal`. Every repository gets `all` and `release`; the config selects the others from
+  `LICENSE`, `VISIBILITY` and `SEAL`.
+- `RELEASE_KIND=image` needs `IMAGE_PLATFORMS`. `SEAL=yes` needs `VISIBILITY=public` and a
+  `RELEASE_KIND` other than `legacy`.
+- The hooks read the config from `HEAD`, so a change to it takes effect once it is committed.
+
+`RELEASE_KIND` says what a release is:
+
+| Value | The release |
+|---|---|
+| `zip` | a `.zip` archive |
+| `tar` | a `.tar.gz` archive |
+| `stack` | a `.tar.gz` archive, built as for `tar` |
+| `image` | a container image for the platforms of `IMAGE_PLATFORMS` |
+| `legacy` | whatever the repository's own `release.yml` and `image.yml` build, until its release adoption |
+
+`CI_SYSTEM_ARCH` names the architectures of the `system` stage: `amd64`, `arm64`, or both,
+space-separated; without the line, `amd64`.
+- Each one runs as a job of its own, such as `system (arm64)`, on GitHub's Ubuntu runner of that
+  architecture, whatever `CI_RUNNER` says.
+- On arm64, `install-tools` has no lint tools (shellcheck, actionlint, hadolint, gitleaks), but
+  bats and Docker work.
+- Each job takes Actions minutes, which a private repository pays for.
 
 ### standard-check, rules 1 to 10
 
-1. The config parses. On a pull request or a push, `VISIBILITY` agrees with GitHub.
-2. to 4. The copies and blocks: every copy and block of the profiles the config selects equals
-   the `MANIFEST`, byte for byte and with its mode. A block sits once, in order, between its
-   markers. No other file sits in the standard's folders, and a block the config does not select
-   is absent. Under `RELEASE_KIND=legacy`, `release.yml` and `image.yml` are the repository's own:
-   they must exist but need not equal the `MANIFEST`, and rule 7 does not count them as copies.
-   Workflows, below, holds them to its general rules, except `actions.allow`. The releasing block
-   is not checked under `RELEASE_KIND=legacy`, whether it is there or not.
-5. `LICENSE` exists exactly when `LICENSE=MIT`.
-6. The files the repository owns have their form:
-   - `VERSION` is one line `X.Y.Z` or `X.Y.Z-dev`, without leading zeros;
-   - each `VERSION_COPY` file holds its line for that version;
-   - `.github/dependabot.yml` has a `github-actions` entry for `/`, with
-     `open-pull-requests-limit: 0` in a repository that uses the standard (repo-standard's own
-     entry has no limit);
-   - each stage in `CI_STAGES` has its `ci/STAGE` or `ci/STAGE.ps1`;
-   - `tests/helpers.bash`, where it exists, sources `.github/standard/tests/lib.bash`;
-   - no tracked file holds gitleaks' inline allow marker.
-7. On a pull request, a copy or block changes only on a `chore/standard-*` branch of this
-   repository.
-8. A path the standard removed does not come back: `.github/workflows/tests.yml`,
-   `.github/workflows/validate.yml`, `.githooks/denylist.sh` and `.gitleaks.toml`.
-9. In repo-standard only: the `MANIFEST` equals the one rebuilt from the tree, an error on the
-   release pull request and a notice otherwise, and its own documents hold the blocks its config
-   selects.
-10. On a pull request, a change that loosens a check comes in a `chore/privacy-*` pull request of
-    its own, from this repository, that changes only `.github/standard.conf`, `.gitleaksignore`
-    and `CHANGELOG.md`. Loosening means:
-    - a new `PRIVACY_ALLOW` or `PRIVACY_HISTORY_ACCEPT` line;
-    - a dropped rule pack or CI stage;
-    - a changed `ROLE`;
-    - a raised `MAX_BLOB_KB`;
-    - a switch to `RELEASE_KIND=legacy`;
-    - any change to `.gitleaksignore`.
+- **1.** The config parses. On a pull request or a push, `VISIBILITY` agrees with GitHub.
+- **2 to 4.** The copies and blocks:
+  - every copy and block of the profiles the config selects equals the `MANIFEST`, byte for
+    byte and with its mode;
+  - a block sits once, in order, between its markers;
+  - no other file sits in the standard's folders, and a block the config does not select is
+    absent.
+
+  Under `RELEASE_KIND=legacy`, `release.yml` and `image.yml` are the repository's own: they must
+  exist but need not equal the `MANIFEST`, and rule 7 does not count them as copies. Workflows,
+  below, holds them to its general rules, except `actions.allow`. The releasing block is not
+  checked then, present or not.
+- **5.** `LICENSE` exists exactly when `LICENSE=MIT`.
+- **6.** The files the repository owns have their form:
+  - `VERSION` is one line `X.Y.Z` or `X.Y.Z-dev`, without leading zeros;
+  - each `VERSION_COPY` file holds its line for that version;
+  - `.github/dependabot.yml` has a `github-actions` entry for `/`, with
+    `open-pull-requests-limit: 0` in a repository that uses the standard (repo-standard's own
+    entry has no limit);
+  - each stage in `CI_STAGES` has its `ci/STAGE` or `ci/STAGE.ps1`;
+  - `tests/helpers.bash`, where it exists, sources `.github/standard/tests/lib.bash`;
+  - no tracked file holds gitleaks' inline allow marker.
+- **7.** On a pull request, a copy or block changes only on a `chore/standard-*` branch of this
+  repository.
+- **8.** A path the standard removed does not come back: `.github/workflows/tests.yml`,
+  `.github/workflows/validate.yml`, `.githooks/denylist.sh` and `.gitleaks.toml`.
+- **9.** In repo-standard only: its own documents hold the blocks its config selects, and the
+  `MANIFEST` equals the one rebuilt from the commit in CI, and from the index locally. A
+  `MANIFEST` that differs is an error on the release pull request and a notice otherwise.
+- **10.** On a pull request, a change that loosens a check comes in a `chore/privacy-*` pull
+  request of its own, from this repository, that changes only `.github/standard.conf`,
+  `.gitleaksignore` and `CHANGELOG.md`. Loosening means:
+  - a new `PRIVACY_ALLOW` or `PRIVACY_HISTORY_ACCEPT` line;
+  - a dropped rule pack or CI stage;
+  - a changed `ROLE`;
+  - a raised `MAX_BLOB_KB`;
+  - a switch to `RELEASE_KIND=legacy`;
+  - any change to `.gitleaksignore`.
 
 ### The ci/ interface
 
@@ -121,6 +162,23 @@ It also checks the contracts of `ci.yml`, `secret-scan.yml` and `release.yml`. A
 `bin/release-meta` tells whether a release is unreleased, pending or released, from `VERSION`,
 `CHANGELOG.md` and the tags `vX.Y.Z`. `CONTRIBUTING.md`, Releasing, gives the steps; under
 `RELEASE_KIND=legacy`, the repository's own release text does, where it has one.
+
+The archive of a zip, tar or stack release holds `NAME-X.Y.Z/VERSION` with the one line `X.Y.Z`
+of its version:
+- `bin/release-build` refuses a build without it, the dry run of CONTRIBUTING.md, Releasing,
+  step 1, included;
+- the `verify` job fails a published release without it.
+
+So a `ci/release-build` that packs a list of its own adds `VERSION` to it.
+
+The tools read a zip with `unzip`. Git Bash has had none since 2026, so on Windows they use
+Windows' own `tar.exe`. `release-build --compare` of a zip needs `unzip`, so it runs on Linux.
+
+### Documents
+
+`docs/writing.md` holds the writing rules, and `bin/doc-check` checks the documents against them.
+`DOC_CHECK` sets whether a finding warns or fails (`docs/writing.md`, Warn, then fail). On a pull
+request CI shows only the findings that it brings (`docs/writing.md`, Only what a branch changed).
 
 ### The secret scan
 
