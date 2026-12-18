@@ -124,8 +124,9 @@ How the seal protects the hosts:
 - **Audit.** The maintainer regularly audits every repository of the standard on GitHub, and
   checks what reached it, pull request texts and release notes included.
 - **CI and releases.** The `ci` workflow runs the tests and checks the standard's copies, the
-  privacy rules over the tree, the version, the changelog and the pull request. The `release`
-  workflow builds, attests and drafts each release, and verifies it once it is published.
+  privacy rules over the tree, the version, the changelog and the pull request. Unless
+  `.github/standard.conf` sets `RELEASE_KIND=legacy`, the `release` workflow builds, attests and
+  drafts each release, and verifies it once it is published.
 - **Dependencies.** Dependabot watches the ecosystems in `.github/dependabot.yml`, with security
   updates on.
 

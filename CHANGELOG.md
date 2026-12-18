@@ -9,6 +9,8 @@ describes.
 
 ### Changed
 
+- Repository standard 2.2.2: the copies and blocks of this release.
+  ([#84](https://github.com/Ochsyp/youtube-manager/pull/84))
 - The README has a short repository layout, and CONTRIBUTING no longer has the long one.
   ([#82](https://github.com/Ochsyp/youtube-manager/pull/82))
 

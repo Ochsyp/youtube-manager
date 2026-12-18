@@ -8,8 +8,7 @@ youtube-manager downloads YouTube videos into a media library. One maintainer ru
 Every change reaches `main` through a pull request that the maintainer reviews and merges. This
 holds for the maintainer too.
 
-1. Branch from an up-to-date `main`: `phase/<n>-<slug>` for a phase of the plan, or `fix/`,
-   `feat/`, `docs/` or `chore/` plus a short slug.
+1. Branch from an up-to-date `main`: `fix/`, `feat/`, `docs/` or `chore/` plus a short slug.
 2. Write commit messages and the pull request title as Conventional Commits (`feat:`, `fix:`,
    `docs:`, `chore:`, `ci:`, `test:`, `refactor:`).
 3. Add a line under `## [Unreleased]` in `CHANGELOG.md`. Three kinds of pull request add none
@@ -25,7 +24,6 @@ holds for the maintainer too.
 5. Push the branch and open a pull request against `main`. Before every `gh pr create` and
    `gh pr edit`, run `.github/standard/bin/pr-text` on the title and the body. It refuses
    denylist terms and rule pack hits, and never prints them.
-6. Start the next phase only after the pull request is merged.
 
 One pull request holds one change.
 
@@ -120,15 +118,7 @@ Some changes need a branch of their own kind:
 | switches `VISIBILITY` or `SEAL`, or moves off `RELEASE_KIND=legacy` | a `chore/standard-*` branch, since it changes blocks or copies |
 | loosens a check by rule 10 in `.github/standard/README.md`, such as a switch to `RELEASE_KIND=legacy` | a `chore/privacy-*` branch, in a pull request of its own |
 
-When a private repository goes public, it does so in this order:
-
-1. A pull request sets `VISIBILITY=public`, and a sync writes the public block texts into it.
-2. The maintainer switches the repository to public on GitHub, and turns on the security settings
-   and the ruleset that those texts promise.
-3. A new commit on that branch reruns its checks. A rerun from the Actions page keeps the old
-   private flag.
-4. That pull request merges before anything else. Until it does, `main` says private while GitHub
-   says public, and both CI on `main` and the maintainer's audit fail.
+`.github/standard/README.md`, Sync, gives the order of the steps when `VISIBILITY` switches.
 <!-- standard:end standard -->
 
 ## Checks

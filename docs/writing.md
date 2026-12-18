@@ -159,7 +159,7 @@ The Licence section is needed only where the repository has a `LICENSE` file.
 
 - Explain a term where it first appears, or link to where it is explained.
 - Keep internal codes out of the README, SECURITY, docs/ and the new lines of `CHANGELOG.md`,
-  which become the release notes. Such a code is a number like `r12`, `d3`, `c5` or `i14`, an
+  which become the release notes. Such a code is a letter r, d, c or i followed by a number, an
   answer like `Q2 = A`, a `phase 3` or a `note 5`. Say what the code stands for instead.
 - A name that only looks like a code, such as `i386` or `c99`, passes; put any other in a code
   span.
@@ -168,11 +168,11 @@ The Licence section is needed only where the repository has a `LICENSE` file.
 
 | File | Budget | When it is over |
 |---|---|---|
-| README | 300 lines; the intro within the first 25 | move the rest to docs/ |
+| README | 300 lines | move the rest to docs/ |
 | CONTRIBUTING, without the standard's blocks | 200 lines | move the rest to docs/ |
 | SECURITY, without the standard's blocks | 120 lines | cut, or link to the README |
 | a docs page | 400 lines, with an overview at the top | split it |
-| a runbook, such as a setup or a migration, marked with the line `<!-- doc-check: runbook -->` | no limit; a map and a progress list at the top | — |
+| a docs page that is a runbook, such as a setup or a migration, marked with the line `<!-- doc-check: runbook -->` | no limit; a map and a progress list at the top | — |
 | a new CHANGELOG bullet | 3 lines | link to the README section |
 
 What moves out of a README, and what is deleted:
@@ -182,11 +182,14 @@ What moves out of a README, and what is deleted:
 | internals, edge cases, refusal details | docs/ |
 | migration from an older version | docs/ |
 | a tool reference longer than a screen | docs/ |
-| testing, repository layout, building from a checkout, release checks | CONTRIBUTING |
+| testing, building from a checkout, release checks | CONTRIBUTING |
 | plans for later | an issue |
 | advice for versions older than the last major one | deleted |
 | history | deleted |
 | what the code already says | deleted |
+
+A short repository layout, one line per folder, stays in the README, in a section of its own
+before Where the details are.
 
 The lines inside a Mermaid diagram count in no budget: its steps are in the text below it (rule
 4), and they count there. Its two fence lines count, and a diagram that is never closed counts to
@@ -220,7 +223,7 @@ Each finding names the file, the line and the check:
 | `length` | a file or a new CHANGELOG bullet over its budget (rule 7) | move, split or cut |
 | `link` | a relative link to no tracked file or folder, or to no heading | fix the path or the anchor |
 | `archive-link` | a link from a file that ships to one that `export-ignore` keeps out of the release archive | link to its page on GitHub instead |
-| `internal-code` | `r12`, `Q2 = A`, `phase 3` or `note 5` in the README, SECURITY, docs/ or a new CHANGELOG line (rule 6) | say what it stands for |
+| `internal-code` | a letter r, d, c or i followed by a number, `Q2 = A`, `phase 3` or `note 5` in the README, SECURITY, docs/ or a new CHANGELOG line (rule 6) | say what it stands for |
 
 How it counts:
 
@@ -229,10 +232,8 @@ How it counts:
 - A sentence ends at `.`, `!` or `?`, and at the end of a list item. `e.g.` and `i.e.` do not end
   one.
 - A table is a header row, a delimiter row such as `|---|---|` with as many cells, and the rows
-  below, each line starting with `|`. Its header cells count too; a cell past the last heading is
-  not shown, so not read.
-- A docs page that holds the line `<!-- doc-check: runbook -->` is a runbook, with no length
-  budget.
+  below, each line starting with `|`. Its header cells count too; a cell to the right of the last
+  header cell is not shown, so doc-check does not read it.
 
 ### Only what a branch changed
 
@@ -243,9 +244,10 @@ is the branch's when:
 - one of its lines changed, as when a paragraph gets one more sentence;
 - the merge base does not have it, as a link to a file that the branch moved.
 
-A finding of the whole file, as a length budget, is the branch's only when the merge base has none
-with the same text, as when the file grows. So a sync that rewrites a block of an over-long file
-brings none.
+A finding of the whole file, as a length budget, is the branch's only when the merge base lacks
+it, as when the file goes over its budget. Its numbers do not count, so a sync that rewrites or
+grows a block of an over-long file brings none. A branch that makes such a file longer still is
+not shown it either; `doc-check` without `--changed` lists it.
 
 A moved or renamed document counts as new, with all its findings. The output ends with how many
 older findings it hides; `doc-check` without `--changed` lists them all. Without a merge base, or

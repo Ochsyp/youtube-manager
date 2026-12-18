@@ -1,8 +1,8 @@
-# Repository standard 2.2.1. Written by tools/manifest; never edit it.
+# Repository standard 2.2.2. Written by tools/manifest; never edit it.
 # type  profile  blob-id                                   mode    path[#block[@variant]]
-standard 2.2.1
+standard 2.2.2
 file    all      0c3c9c971991b2943b468bf94d911cfb6dd984c4  100755  .githooks/commit-msg
-file    all      97ac25c45051485071977ac3e676458cc9d2593b  100644  .githooks/lib.sh
+file    all      a1c7b7817e4267f90be000645187d78d3fd6e210  100644  .githooks/lib.sh
 file    all      d5c698aa8c8da0560bb52304c8aafca57a0bf5c3  100755  .githooks/pre-commit
 file    all      a75b31ca1d9056f5487e50c0d1d262725236ce5f  100755  .githooks/pre-merge-commit
 file    all      4cfd667dd1ed1ee7d4eb926d8d159d4e1a2f90b1  100755  .githooks/pre-push
@@ -11,17 +11,17 @@ file    all      0cbb587f8e8aea0fff4b1e61d129f1ccf7ebaacd  100644  .githooks/rul
 file    all      4a58f0f9a3fb9ce5db8f1413e9755e402ddcddb4  100644  .githooks/rules/disk
 file    all      a34753f7f764dd463fe795f388a243da0b1fcf91  100644  .githooks/rules/vm
 file    all      7ed1567dfdc3238aa87cd8713ac5933fb0bea9d5  100644  .github/pull_request_template.md
-file    all      f1d41fad8e24f4da8150f732d3296dd8591731f0  100644  .github/standard/README.md
+file    all      40b180a7af5ace49d16925703d2f49eea7c1a586  100644  .github/standard/README.md
 file    all      a29ad273f519ed29d86dd3c3af12f93517b9edba  100644  .github/standard/actions.allow
 file    all      95d7d813eaad4cf4e931ce49a01acd80a209273b  100755  .github/standard/bin/changelog-entry
 file    all      fc72751d21e1839a5a02e764ae8dd5b67bfe97dd  100755  .github/standard/bin/conf
-file    all      78d73c88a078a78de20dbc7a75820f4557f91b6f  100755  .github/standard/bin/doc-check
+file    all      6d37eb191eea68d7cd52800ce16a5c0d6fc9665d  100755  .github/standard/bin/doc-check
 file    all      fe56cbf370b103f9ec6eac2c7b97ecaafd0233be  100755  .github/standard/bin/install-tools
 file    all      a22058b918ef4984b61463636b5f6f3d3f06f40d  100644  .github/standard/bin/lib.bash
 file    all      896c9969b818ba9bdbb300858c3fe95058849a25  100755  .github/standard/bin/no-skips
 file    all      0cfb2b62c2520808cbd839c13ac4cb1373b1c4ad  100755  .github/standard/bin/pr-text
 file    all      2862d99e304d411b863b54b91452f44d62749af2  100755  .github/standard/bin/pr-title
-file    all      85643cf2664dc784a2deaecc67541b5a35657f76  100755  .github/standard/bin/release-build
+file    all      1e16bdad604fc9c39427adb1301b071c8b8dc156  100755  .github/standard/bin/release-build
 file    all      bb7f1ce139499e4cf591772935eeb916168adf05  100755  .github/standard/bin/release-draft
 file    all      011516f4e0fe9f5b1cfb17e719579fb03ad3ac50  100755  .github/standard/bin/release-meta
 file    all      9128a1d8a23d92a57541b079c13b9dcacb8a711c  100755  .github/standard/bin/release-prepare
@@ -31,13 +31,13 @@ file    all      9014ed95df1a083e724d091582b6a3acd24f2ec7  100755  .github/stand
 file    all      7c96f4aacb3b0d8cddd410079e9778fa9ac166b4  100755  .github/standard/bin/secret-scan
 file    all      3a58faf8b4b548cb99c619a12ba12ecbc1aed54e  100755  .github/standard/bin/standard-check
 file    all      38307ea4c8afaec8fa04fc8b955ac82d54402619  100755  .github/standard/tests/conf.bats
-file    all      c6b9cdc9f163b611fb73a2b7cd07ba87d3845c23  100755  .github/standard/tests/doc-check.bats
+file    all      73a80a34321b17429ceabc0144ce6f8be6241ea9  100755  .github/standard/tests/doc-check.bats
 file    all      cb48ddddd4efea4211d8e3f8455b8e98ed2270da  100755  .github/standard/tests/hooks.bats
 file    all      ddd698123db666dae457556c422a77ead95d1fed  100644  .github/standard/tests/lib.bash
 file    all      c0ee22603a46ec09e8a45621a22a65a4adcf2837  100755  .github/standard/tests/lint.bats
 file    all      94cf502b2a142c99c4667ada680e03923768f9f6  100755  .github/standard/tests/privacy-scan.bats
-file    all      7735304d337a3b80a8607c3d128857b674f5deed  100755  .github/standard/tests/release-meta.bats
-file    all      1e67d8328ffd4b4be33adc27e650b0fd8e6de90e  100755  .github/standard/tests/release-tools.bats
+file    all      1a2337f00fa1bca03e296d795b37062e2cdf2477  100755  .github/standard/tests/release-meta.bats
+file    all      75a2986aab842f2a20facfc532629d5ceaf8fff4  100755  .github/standard/tests/release-tools.bats
 file    all      740269bdf3d9ac8a9879f435496d613eab940b8d  100755  .github/standard/tests/secret-scan.bats
 file    all      6fc929c15159df52d1737aaf71f4ccf344627d7b  100755  .github/standard/tests/standard-check.bats
 file    all      0dc7bf3a939fcbe91f4e89701b19d8374d0f9698  100755  .github/standard/tests/stub-bin/docker
@@ -50,18 +50,18 @@ file    release  16676c3ec25ef5f6b7976e131f0596f48237d900  100644  .github/workf
 file    all      ecbe1d8c58d31984b6d5b673ccc400e1edb2747e  100644  .github/workflows/secret-scan.yml
 file    all      4473cd6f2bab636e1d616909e3617925aed43812  100644  .shellcheckrc
 file    mit      0bb60fd869aacc0b7550e57fdc24de528cccb0c8  100644  LICENSE
-file    all      d197a2dd02b2b99544a61ef16bfcdbb3c1946cfa  100644  docs/writing.md
+file    all      e4add0e08ada423c833005ec00d6deb08baebcf3  100644  docs/writing.md
 block   all      2a3c6440c39ac8ab19df09429194f307e138b027  -       .editorconfig#editorconfig
 block   all      fbf40e18c649149589ca70f6bd098ab297dbc42e  -       .gitattributes#gitattributes
 block   all      c2dd27932badeafcfe63cfd36e3aaccae60a3396  -       .github/dependabot.yml#dependabot
 block   private  6e5a9d8e79888af61ab8ab28512ae8af2dcc53dc  -       CONTRIBUTING.md#guard-rails@private
 block   public   3e0f3866a06dc925309211c336517a96ea5d0569  -       CONTRIBUTING.md#guard-rails@public
-block   release  6e980e5708e4901a7a43a5a60ac41367a361e0e3  -       CONTRIBUTING.md#releasing
+block   release  9b9d30a782e606571b5a60938a3a1d5d995a39a2  -       CONTRIBUTING.md#releasing
 block   seal     c1873f23615ae184502414af96bff67b4c7520ac  -       CONTRIBUTING.md#releasing@seal
-block   all      83ccf3378da28075a01cdf3430aa39e6693ea3b4  -       CONTRIBUTING.md#standard
-block   all      39f4669f08418edffa6c0428ae2d4ec6eec39a12  -       CONTRIBUTING.md#workflow
-block   private  c380b22875564b9f11f23ef09bacdf87b1b76b04  -       SECURITY.md#automated-checks@private
-block   public   81ad19f8acee5a5f4db8309c167b909ec70f50f4  -       SECURITY.md#automated-checks@public
+block   all      ddae2e53943baf70a75cd56a2a6858c812ed2d68  -       CONTRIBUTING.md#standard
+block   all      5b4ef88d20b246fb349af3114a8b6f383c8cae75  -       CONTRIBUTING.md#workflow
+block   private  bae1582cc88f210fdc5d54fa37f73f7b8a1b9ad6  -       SECURITY.md#automated-checks@private
+block   public   f3ae693ad0992f71f562eea9a39a1c3555e70d09  -       SECURITY.md#automated-checks@public
 block   private  c828e6428c3280d2da931787c7880ebadfd14b54  -       SECURITY.md#reporting@private
 block   public   cec24782757f5de75882626848f6ccf75c18a9cc  -       SECURITY.md#reporting@public
 block   seal     02ce689fca17f954bfb73e4e9615ac09eea41e1e  -       SECURITY.md#sealed-releases@seal

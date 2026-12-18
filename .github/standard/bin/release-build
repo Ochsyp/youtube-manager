@@ -3,7 +3,8 @@
 # here. The build and dry-run jobs of release.yml, and the last step of image.yml.
 # Archive kinds (zip, tar, stack): ci/release-build builds the archive when the repository has
 # one. Otherwise the build is the generic archive: git archive of HEAD under TZ=UTC, with the
-# RELEASE_MANIFEST added through --add-file. NAME-X.Y.Z/VERSION in the archive must hold, as one
+# RELEASE_MANIFEST added through --add-file, and without a folder that export-ignore leaves
+# empty. NAME-X.Y.Z/VERSION in the archive must hold, as one
 # line, the version that VERSION names at HEAD. Then ci/release-check, when present, runs with
 # --archive FILE --version X.Y.Z. Then each RELEASE_ASSETS file comes out of the archive as an
 # asset of its own. An asset that a hook already wrote must equal its archive member byte for
@@ -199,9 +200,11 @@ generic_archive() {
     mkdir -p "$tmp/manifest"
     printf '{\n  "schema": 1,\n  "name": "%s",\n  "version": "%s",\n  "tag": "v%s",\n  "commit": "%s"\n}\n' \
         "$name" "$version" "$version" "$commit" > "$tmp/manifest/$manifest"
+    # The pathspec leaves out what export-ignore marks, as git archive does anyway, and so also a
+    # folder that would be left empty, such as docs/ when only docs/writing.md is in it.
     TZ=UTC git archive --format="$format" --prefix="$name-$version/" \
-        --add-file="$tmp/manifest/$manifest" "$commit" > "$1/$archive_name" ||
-        die "git archive failed"
+        --add-file="$tmp/manifest/$manifest" "$commit" -- . ':(exclude,attr:export-ignore)' \
+        > "$1/$archive_name" || die "git archive failed"
 }
 
 # Write the member $2 of the archive $1 into the file $3. Exit 1 when the archive cannot be read,
