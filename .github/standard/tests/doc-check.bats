@@ -518,7 +518,7 @@ said() {
     said '1 finding in text older than the merge base with origin is hidden'
 }
 
-@test "--changed shows a whole-file finding only when the merge base lacks it or its text differs" {
+@test "--changed shows a whole-file finding only when the merge base lacks it, whatever its numbers" {
     { printf '# Long\n'; lines 399; printf 'End.\n'; } | put docs/long.md
     { printf '# Grows\n'; lines 399; printf 'End.\n'; } | put docs/grows.md
     { printf '# Short\n'; lines 398; printf 'End.\n'; } | put docs/short.md
@@ -526,17 +526,21 @@ said() {
     add_remote
     git -C "$REPO" switch -q -c topic
     # long.md changes but keeps 401 lines, as a sync's block rewrite does: the same finding as on
-    # the merge base. grows.md gets one more line, and short.md goes over its budget.
+    # the merge base. grows.md gets one more line, as when a sync's block grows: its finding only
+    # counts one more, so it is the merge base's and not the branch's. short.md goes over its
+    # budget, which is the branch's own.
     sed -i '200s/^$/Middle./' "$REPO/docs/long.md"
     printf 'More.\n' >> "$REPO/docs/grows.md"
     printf 'More.\n' >> "$REPO/docs/short.md"
     git -C "$REPO" add docs
     commit_docs "docs: a line in the middle, and two more lines"
     run_check --changed
-    has docs/grows.md 1 length '402 lines'
     has docs/short.md 1 length '401 lines'
-    count_is 2
-    said '1 finding in text older than the merge base with origin is hidden'
+    count_is 1
+    said '2 findings in text older than the merge base with origin are hidden'
+    run_check
+    has docs/grows.md 1 length '402 lines'
+    count_is 3
 }
 
 @test "--changed shows a finding that starts on an unchanged line when the branch caused it" {

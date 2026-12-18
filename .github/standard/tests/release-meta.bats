@@ -440,7 +440,7 @@ entry() {
     [[ $stderr == *"CHANGELOG.md:12: a line the pull request adds is longer than 100 columns"* ]]
     # A phase is no form it asks for any more; doc-check finds "phase 2" as an internal code.
     pr_start feat/y
-    sed -i 's/^- A first feature\.$/- A first feature.\n- Built in phase 2 of the plan./' "$REPO/CHANGELOG.md"
+    sed -i 's/^- A first feature\.$/- A first feature.\n- Built in phase 2./' "$REPO/CHANGELOG.md"
     commit_pr
     entry feat/y
     [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }
@@ -482,7 +482,7 @@ long_line() {
     push_entry
     [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }
     [ -z "$stderr" ]
-    sed -i 's/^- Short\.$/- Built in phase 2 of the plan./' "$REPO/CHANGELOG.md"
+    sed -i 's/^- Short\.$/- Built in phase 2./' "$REPO/CHANGELOG.md"
     commit_pr
     push_entry
     [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }

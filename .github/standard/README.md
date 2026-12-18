@@ -9,8 +9,7 @@ sync.
 - `MANIFEST` names the release the copies come from, and the blob id and mode of each copy and
   block.
 - `bin/` holds the tools that the hooks, CI and the release workflow run.
-- `tests/` holds their bats suites. `tests/lib.bash` is also the base of this repository's own
-  `tests/helpers.bash`.
+- `tests/` holds their bats suites and the `lib.bash` they share.
 - `actions.allow` lists the actions the standard's workflows may use.
 
 ## Sync
@@ -23,6 +22,16 @@ off `RELEASE_KIND=legacy`.
 
 A first adoption runs `tools/sync --init`; repo-standard's `CONTRIBUTING.md`, Adopting a
 repository, lists every step and the GitHub settings.
+
+A private repository goes public in this order:
+
+1. A pull request sets `VISIBILITY=public`, and a sync writes the public block texts into it.
+2. The maintainer switches the repository to public on GitHub, and turns on the security settings
+   and the ruleset that those texts promise.
+3. A new commit on that branch reruns its checks. A rerun from the Actions page keeps the old
+   private flag.
+4. That pull request merges before anything else. Until it does, `main` says private while GitHub
+   says public, and both CI on `main` and the maintainer's audit fail.
 
 ## Test
 
@@ -93,8 +102,8 @@ space-separated; without the line, `amd64`.
 
   Under `RELEASE_KIND=legacy`, `release.yml` and `image.yml` are the repository's own: they must
   exist but need not equal the `MANIFEST`, and rule 7 does not count them as copies. Workflows,
-  below, holds them to its general rules, except `actions.allow`. The releasing block is not
-  checked then, present or not.
+  below, says which of its rules they meet. The releasing block is not checked then, present or
+  not.
 - **5.** `LICENSE` exists exactly when `LICENSE=MIT`.
 - **6.** The files the repository owns have their form:
   - `VERSION` is one line `X.Y.Z` or `X.Y.Z-dev`, without leading zeros;
@@ -149,8 +158,8 @@ It also checks the contracts of `ci.yml`, `secret-scan.yml` and `release.yml`. A
 
 ### The changelog and releases
 
-`CHANGELOG.md` follows Keep a Changelog 1.1.0, and versions follow Semantic Versioning 2.0.0.
-- A header names Keep a Changelog 1.1.0 and Semantic Versioning 2.0.0. Then come a
+`CHANGELOG.md` follows Keep a Changelog 1.1.0, and versions follow Semantic Versioning 2.0.0:
+- A header names both. Then come a
   `## [Unreleased]` section and one `## [X.Y.Z] - YYYY-MM-DD` section per release, newest first.
 - The subsections come in this order: Migration, Added, Changed, Deprecated, Removed, Fixed,
   Security.
@@ -182,9 +191,9 @@ request CI shows only the findings that it brings (`docs/writing.md`, Only what 
 
 ### The secret scan
 
-`secret-scan.yml` runs `bin/secret-scan`:
-1. Positive controls first: gitleaks and every enabled rule pack must find a sample.
-2. Then it scans the commits of the pull request or push, or the whole history on a schedule,
-   a dispatch or a first push.
-3. Gitleaks uses its default rules only, and `.gitleaks.toml` is refused.
-4. An accepted finding names a commit that the base already holds.
+`secret-scan.yml` runs `bin/secret-scan`. `SECURITY.md`, Automated checks, says what it runs;
+here is what it adds:
+1. It scans the commits of the pull request or push, or the whole history on a schedule, a
+   dispatch or a first push.
+2. `.gitleaks.toml` is refused.
+3. An accepted finding names a commit that the base already holds.

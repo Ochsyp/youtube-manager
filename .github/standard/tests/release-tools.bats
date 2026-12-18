@@ -169,6 +169,25 @@ release_repo() {
     [[ $stderr == *"is not empty"* ]]
 }
 
+@test "release-build leaves out a folder whose every file export-ignore keeps out" {
+    local out=$BATS_TEST_TMPDIR/out
+    release_repo tar
+    mkdir -p "$REPO/docs" "$REPO/kept"
+    printf 'rules\n' > "$REPO/docs/writing.md"
+    printf 'kept\n' > "$REPO/kept/file.txt"
+    printf '/docs/writing.md export-ignore\n' >> "$REPO/.gitattributes"
+    tool release-prepare 1.0.0
+    commit_all "chore: release 1.0.0"
+    GITHUB_REF=refs/heads/main tool release-build --out "$out"
+    [ "$status" -eq 0 ] || { printf '%s\n' "$stderr" >&2; return 1; }
+    tar -tzf "$out/assets/example-1.0.0.tar.gz" > "$BATS_TEST_TMPDIR/list"
+    grep -q -x 'example-1.0.0/kept/' "$BATS_TEST_TMPDIR/list"
+    grep -q -x 'example-1.0.0/kept/file.txt' "$BATS_TEST_TMPDIR/list"
+    grep -q -x 'example-1.0.0/example-release.json' "$BATS_TEST_TMPDIR/list"
+    run grep '^example-1.0.0/docs/' "$BATS_TEST_TMPDIR/list"
+    [ "$status" -eq 1 ]
+}
+
 @test "release-build runs ci/release-build and ci/release-check, and holds the hook's SHA256SUMS to its assets" {
     release_repo zip
     mkdir -p "$REPO/ci"

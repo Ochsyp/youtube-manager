@@ -12,9 +12,9 @@
 #                       commit, or a remote's name for its default branch (default: origin). A
 #                       finding is old when its lines are unchanged and the merge base has it
 #                       too, and a finding of the whole file, as a length budget, when the
-#                       merge base has it with the same text. The output says how many it
-#                       hides. Without a merge base it shows every finding, with a note; so it
-#                       does when it cannot check the merge base.
+#                       merge base has it with the same text apart from its numbers. The
+#                       output says how many it hides. Without a merge base it shows every
+#                       finding, with a note; so it does when it cannot check the merge base.
 #     --warn            show each finding as a warning and exit 0, whatever DOC_CHECK says
 # Each finding is a line "FILE:LINE: CHECK: TEXT" on stdout, or an annotation in Actions.
 # DOC_CHECK in .github/standard.conf (of the work tree, or of REV) sets the mode: warn (the
@@ -340,9 +340,9 @@ function plain_code(s) {
     gsub(/`[^`]*`/, "C0DE", s)
     return s
 }
-# Internal codes: a request, decision, check or idea number such as r12, d3, c5 or i14; an
-# answer such as "Q2 = A"; "phase N"; "note N". A name such as i386 or c99 is no code, and a
-# code span is never read, so `c5` as a variable passes.
+# Internal codes: a letter r, d, c or i followed by a number; an answer such as "Q2 = A";
+# "phase N"; "note N". A name such as i386 or c99 is no code, and a code span is never read, so
+# such a code as a variable name in a code span passes.
 function codes(s, ln,    t, r, w, found) {
     if (ck !~ /^(readme|security|docs|page|blocksec|changelog)$/) return
     t = plain(s)
@@ -373,7 +373,8 @@ function nwords(s,    n, w, i, k) {
 }
 # A table row s on line ln, read as GitHub reads it: the row under the header row must be the
 # delimiter row, with as many cells, or the lines are no table. A pipe splits a cell even in a
-# code span; only "\|" does not. A cell past the last heading is not shown, so not read.
+# code span; only "\|" does not. A cell to the right of the last header cell is not shown, so
+# doc-check does not read it.
 function row(s, ln,    n, c, i, ch, cell, k, w) {
     trow = (tline == ln - 1) ? trow + 1 : 1
     tline = ln
@@ -727,7 +728,8 @@ if [[ $mode == fail ]]; then level=error; fi
 # to show. A finding is old when none of its lines changed and the merge base has it on the
 # same line, with the same text: so a finding that a change elsewhere caused, as a link to a
 # moved file, still shows. A finding of the whole file is old when the merge base has it with the
-# same text, so a sync that rewrites a block of an over-long file brings no finding of its own.
+# same text apart from its numbers, so a sync that rewrites or grows a block of an over-long file
+# brings no finding of its own.
 rc=0
 awk -F '\t' -v changed="$changed" -v gha="${GITHUB_ACTIONS:-}" -v level="$level" \
     -v count="$tmp/count" '
@@ -762,11 +764,13 @@ FILENAME == ARGV[1] {
     }
     next
 }
-FILENAME == ARGV[2] { old[$1, $2, $4, $5] = 1; if ($6) oldwhole[$1, $4, $5] = 1; next }
+# The text of a whole-file finding without its numbers, such as the line count of a budget.
+function nonum(s) { gsub(/[0-9]+/, "#", s); return s }
+FILENAME == ARGV[2] { old[$1, $2, $4, $5] = 1; if ($6) oldwhole[$1, $4, nonum($5)] = 1; next }
 {
     if (changed) {
         new = 0
-        if ($6) new = !(($1, $4, $5) in oldwhole)
+        if ($6) new = !(($1, $4, nonum($5)) in oldwhole)
         else for (i = $2; i <= $3 && !new; i++) if (($1, i) in touched) new = 1
         if (!new && !$6) {
             ln = $2

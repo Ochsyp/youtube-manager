@@ -55,8 +55,9 @@ refuse_branch() {
 
 # Read .github/standard.conf from HEAD through .github/standard/bin/conf into cfg_role,
 # cfg_release_kind, cfg_rules, cfg_max_blob_kb and cfg_doc_check, and into the files
-# $std_tmp/allow and $std_tmp/accept, one PRIVACY_ALLOW or PRIVACY_HISTORY_ACCEPT value per line. A staged or
-# uncommitted edit never counts, so it cannot loosen the checks of the commit it travels with.
+# $std_tmp/allow and $std_tmp/accept, one PRIVACY_ALLOW or PRIVACY_HISTORY_ACCEPT value per
+# line. A staged or uncommitted edit never counts, so it cannot loosen the checks of the commit it
+# travels with.
 # Before the file's first commit the defaults apply. A committed file that does not parse gives
 # the strictest settings instead (every pack, no exemption), with a note.
 std_load_config() {
