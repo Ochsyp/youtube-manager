@@ -64,7 +64,7 @@
                jobstate.is_retriable -- same reasoning as job_actions.html's Retry button. #}
             {% set can_retry = is_retriable(job) %}
             {% set can_redownload = not job.parent_id and not is_in_progress(job) %}
-            {% set can_delete = not job.parent_id and effective_status not in CANCELABLE_EFFECTIVE_STATUSES and (job.filename or job.children) %}
+            {% set can_delete = is_deletable(job) %}
             <tr>
                 <td>
                     <input type="checkbox" name="job_ids" value="{{ job.id }}" form="bulk-form" class="row-select"
@@ -72,6 +72,7 @@
                            data-retriable="{{ '1' if can_retry else '0' }}"
                            data-redownloadable="{{ '1' if can_redownload else '0' }}"
                            data-deletable="{{ '1' if can_delete else '0' }}"
+                           data-has-files="{{ '1' if has_files(job) else '0' }}"
                            onchange="updateBulkActionButtons()">
                 </td>
                 <td><a href="/job/{{ job.id }}" title="View job {{ job.id }}">{{ job.id }}</a></td>

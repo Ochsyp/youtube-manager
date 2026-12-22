@@ -18,6 +18,9 @@ describes.
 - An address that is no video, playlist or channel, such as YouTube's search page, is refused with
   a hint on what to paste. A job that fails with "Unsupported URL" is no longer retried by itself.
   ([#88](https://github.com/Ochsyp/youtube-manager/pull/88))
+- A failed or cancelled entry without a file can be removed from the list, one by one or with the
+  bulk button. It used to stay there for good. Adding the same address again queues it again.
+  ([#88](https://github.com/Ochsyp/youtube-manager/pull/88))
 
 ## [1.2.8] - 2026-12-19
 

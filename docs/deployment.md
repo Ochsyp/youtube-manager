@@ -29,7 +29,7 @@ flowchart LR
 1. The browser reaches the web container only through the reverse proxy.
 2. The web UI (FastAPI with Jinja2 templates, under uvicorn) writes jobs and subscriptions into
    the SQLite database, which runs in WAL mode. It also deletes a job's files when you delete
-   the job.
+   the job. A failed or cancelled job without a file can be removed from the list the same way.
 3. The worker reads the jobs from the same database. Its job loop drives yt-dlp, the
    subscriptions and the organizer.
 4. yt-dlp gets PO tokens from the bgutil provider (the `bgutil-provider` service) and downloads

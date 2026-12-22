@@ -1626,7 +1626,9 @@ def create_child_jobs(parent: Download, video_ids: Iterable[str]) -> int:
             return 0
 
         if parent.cancel_requested:
-            parent.status = 'cancelled'
+            # Removed from the list since it was cancelled, the row stays removed.
+            if parent.status != 'deleted':
+                parent.status = 'cancelled'
             db.commit()
             return 0
 
@@ -1755,7 +1757,8 @@ def create_child_jobs(parent: Download, video_ids: Iterable[str]) -> int:
                     child.cancel_requested = True
                     child.progress = None
                     child.speed = None
-            parent.status = 'cancelled'
+            if parent.status != 'deleted':
+                parent.status = 'cancelled'
             db.commit()
             log(f'Parent {parent.id}: cancelled during child creation')
             return added
