@@ -740,10 +740,9 @@ def delete_job_files(job: Download) -> tuple[int, int, int]:
         target.metadata_file = None
         target.thumbnail = None
         target.organized_at = None
-        # A cancelled job keeps its flag: the worker may still be in a lookup for it, and stops only
-        # by the flag. Queuing the row again clears it.
-        if target.status != 'cancelled':
-            target.cancel_requested = False
+        # The worker may still be in a lookup for a cancelled job, or an automatic retry may have
+        # just taken up a failed one: it stops only by the flag. Queuing the row again clears it.
+        target.cancel_requested = target.status in FAILED_OR_CANCELLED
         target.status = 'deleted'
 
     # Mirror the deletion onto the parent once no child is still active.

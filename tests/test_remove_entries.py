@@ -123,6 +123,23 @@ def test_removal_cleans_up_the_partial_download(client, make_job, library):
     assert not partial.exists() and other.exists()
 
 
+# An automatic retry that takes the job up while its entry is being removed is told to stop: the
+# worker sees the cancel, and the row stays removed.
+def test_removal_stops_a_retry_that_just_started(client, db, make_job, library, monkeypatch):
+    job = video(make_job, V1, status='failed')
+
+    # Stands in for the cleanup: the worker's retry starts the download meanwhile.
+    def retried(target):
+        worker.retry_failed_jobs()
+        worker.update_job(job.id, status='downloading')
+
+    monkeypatch.setattr('youtube_manager.app.remove_staging_leftovers', retried)
+    client.post(f'/job/{job.id}/delete')
+
+    assert stored(db, job.id).status == 'deleted'
+    assert worker.is_cancelled(job.id)
+
+
 # A cleanup that fails is logged, and the entry is removed all the same.
 def test_removal_survives_a_failed_cleanup(client, db, make_job, library, monkeypatch, caplog):
     def broken(job):
