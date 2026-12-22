@@ -10,6 +10,7 @@ import pytest
 
 from youtube_manager.app import (
     detect_youtube_type,
+    names_download,
     normalize_url,
     validate_url_type,
     youtube_domain,
@@ -90,6 +91,45 @@ def test_normalize_url_idempotent(url, kind):
 )
 def test_detect_youtube_type_cases(url, expected):
     assert detect_youtube_type(url) == expected
+
+
+# Every address of a video, playlist or channel is accepted, the forms detect_youtube_type leaves to
+# yt-dlp included: a clip, and a channel's old short address.
+@pytest.mark.parametrize('url', [
+    *(url for url, kind, _ in NORMALIZE_CASES if kind),
+    f'https://youtu.be/?list={LIST_ID}',
+    f'https://www.youtube.com/embed/videoseries?list={LIST_ID}',
+    f'https://www.youtube.com/watch_popup?v={VIDEO_ID}',
+    'https://www.youtube.com/clip/UgkxExampleExampleExample',
+    'https://www.youtube.com/SomeChannel',
+    'https://www.youtube.com/SomeChannel/videos',
+    'https://www.youtube.com/c/SomeChannel',
+    'https://www.youtube.com/user/SomeChannel',
+])
+def test_names_download_accepts(url):
+    assert names_download(url)
+
+
+# YouTube's other pages, and an address whose id is missing, name nothing to download.
+@pytest.mark.parametrize('url', [
+    'https://www.youtube.com',
+    'https://www.youtube.com/',
+    'https://www.youtube.com/results',
+    'https://www.youtube.com/results?search_query=example',
+    'https://www.youtube.com/Results/',
+    'https://www.youtube.com/feed/subscriptions',
+    'https://www.youtube.com/hashtag/example',
+    'https://www.youtube.com/watch',
+    'https://www.youtube.com/watch?v=',
+    'https://www.youtube.com/playlist',
+    'https://www.youtube.com/shorts/',
+    'https://www.youtube.com/embed/videoseries',
+    'https://www.youtube.com/channel/',
+    'https://www.youtube.com/@',
+    'https://youtu.be/',
+])
+def test_names_download_refuses(url):
+    assert not names_download(url)
 
 
 # A youtu.be share link, or a /shorts, /embed, /live or /v link, that carries the playlist it was

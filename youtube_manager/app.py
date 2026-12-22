@@ -437,6 +437,40 @@ def detect_youtube_type(url: str) -> Optional[str]:
     return None
 
 
+# First path segments that name a page of YouTube itself. Any other one can be a channel's old
+# short address, youtube.com/<name>, which yt-dlp resolves.
+YOUTUBE_PAGES = frozenset({
+    'about', 'account', 'attribution_link', 'browse', 'c', 'channel', 'clip', 'e', 'embed',
+    'explore', 'feed', 'feeds', 'get_video_info', 'hashtag', 'iframe_api', 'index', 'live', 'logout',
+    'movies', 'oembed', 'oops', 'playlist', 'post', 'redirect', 'results', 'search', 'shared',
+    'shorts', 'signin', 'source', 'storefront', 't', 'trending', 'upload', 'user', 'v', 'w', 'watch',
+    'watch_popup',
+})
+
+NOT_DOWNLOADABLE_MESSAGE = (
+    'That address is no video, playlist or channel. Open the one you want on YouTube and paste '
+    'the address of its page.'
+)
+
+
+# Whether a YouTube URL can name a video, playlist or channel at all. False for YouTube's other
+# pages, such as the search results, which yt-dlp cannot download.
+def names_download(url: str) -> bool:
+    parsed = urlparse(with_scheme(url))
+    qs = parse_qs(parsed.query)
+    if 'v' in qs or 'list' in qs:
+        return True
+    domain = youtube_domain(url)
+    if domain == 'youtu.be' or path_video_id(domain, parsed.path):
+        return path_video_id(domain, parsed.path) is not None
+    segments = [segment for segment in parsed.path.split('/') if segment]
+    if not segments or segments[0] == '@':
+        return False
+    if segments[0] in ('channel', 'c', 'user', 'clip'):
+        return len(segments) > 1
+    return segments[0].lower() not in YOUTUBE_PAGES
+
+
 # =======================================================
 #                  REQUEST VALIDATION
 # =======================================================
@@ -821,6 +855,8 @@ def add(url: str = Form(...), request_type: str = Form(...)):
     url = url.strip()
     if not youtube_domain(url):
         return redirect_with_flash('/', 'Not a YouTube URL.')
+    if not names_download(url):
+        return redirect_with_flash('/', NOT_DOWNLOADABLE_MESSAGE)
 
     # Classified before normalising, not after: normalising first rewrites a
     # watch+list URL to its playlist and destroys the `v=` that decides the type.
@@ -979,6 +1015,8 @@ def add_subscription(
     url = url.strip()
     if not youtube_domain(url):
         return redirect_with_flash('/subscriptions', 'Not a YouTube URL.')
+    if not names_download(url):
+        return redirect_with_flash('/subscriptions', NOT_DOWNLOADABLE_MESSAGE)
 
     # Classified before normalising -- see /add.
     detected = validate_url_type(url, subscription_type)

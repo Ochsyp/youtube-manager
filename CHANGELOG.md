@@ -7,6 +7,18 @@ describes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Jellyfin 12 scans the library after a download again: the refresh sends its API key in the
+  Authorization header. Jellyfin 12 refused the old header with HTTP 401.
+  ([#88](https://github.com/Ochsyp/youtube-manager/pull/88))
+- A download whose YouTube server hangs up goes to the video's other server after two tries, and
+  keeps its partial file. It used to ask the same server for minutes.
+  ([#88](https://github.com/Ochsyp/youtube-manager/pull/88))
+- An address that is no video, playlist or channel, such as YouTube's search page, is refused with
+  a hint on what to paste. A job that fails with "Unsupported URL" is no longer retried by itself.
+  ([#88](https://github.com/Ochsyp/youtube-manager/pull/88))
+
 ## [1.2.8] - 2026-12-19
 
 A patch release of dependency updates, mainly urllib3 2.8.1 with four security fixes. It changes

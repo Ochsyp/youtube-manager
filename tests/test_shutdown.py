@@ -613,8 +613,8 @@ def test_stop_cuts_a_hung_jellyfin_refresh_short(caplog, monkeypatch, jellyfin):
     assert any('Jellyfin' in message for message in messages_at(caplog, logging.WARNING))
 
 
-# The refresh never follows a redirect: requests would send the X-Emby-Token header on to the new
-# host. Any 3xx answer, with a Location or without, is logged as a WARN naming JELLYFIN_URL, not
+# The refresh never follows a redirect: the token goes to no host that JELLYFIN_URL does not
+# name. Any 3xx answer, with a Location or without, is logged as a WARN naming JELLYFIN_URL, not
 # as a refresh done.
 @pytest.mark.parametrize('location', ['https://elsewhere.invalid/Library/Refresh', None])
 def test_refresh_does_not_follow_a_redirect(caplog, monkeypatch, jellyfin, location):
@@ -652,6 +652,20 @@ def test_refresh_is_still_sent_after_a_stop(caplog, monkeypatch, jellyfin):
     assert calls == [10]
     assert messages_at(caplog, logging.WARNING) == []
     assert any('Requested Jellyfin' in message for message in messages_at(caplog, logging.INFO))
+
+
+# The token goes in the Authorization header, the only one that Jellyfin 12 reads and one that
+# every earlier release reads too.
+def test_refresh_sends_the_token_in_the_authorization_header(monkeypatch, jellyfin):
+    sent = []
+    monkeypatch.setattr(
+        organizer.requests, 'post',
+        lambda *args, **kwargs: sent.append(kwargs['headers']) or jellyfin_response(204),
+    )
+
+    organizer.notify_jellyfin(tick=lambda: True)
+
+    assert sent == [{'Authorization': 'MediaBrowser Token="not-a-real-token"'}]
 
 
 # A refresh reports its result from the calling thread, with or without a stop: a refused token is

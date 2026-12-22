@@ -10,6 +10,7 @@
 import pytest
 
 from youtube_manager import worker
+from youtube_manager.app import NOT_DOWNLOADABLE_MESSAGE
 from youtube_manager.database import Download, Subscription
 
 VIDEO_ID = 'dQw4w9WgXcQ'
@@ -34,6 +35,7 @@ def count(db, model) -> int:
 @pytest.mark.parametrize(('url', 'request_type', 'message'), [
     (VIDEO_URL, 'movie', 'Invalid request type.'),
     ('https://example.com/watch?v=dQw4w9WgXcQ', 'video', 'Not a YouTube URL.'),
+    ('https://www.youtube.com/results?search_query=x', 'video', NOT_DOWNLOADABLE_MESSAGE),
     (CHANNEL_URL, 'video', 'Wrong type selected. URL is a channel.'),
     (VIDEO_URL, 'channel', 'Wrong type selected. URL is a video.'),
 ])
@@ -51,6 +53,7 @@ def test_add_rejections_store_nothing(client, db, url, request_type, message):
 @pytest.mark.parametrize(('url', 'subscription_type', 'message'), [
     (CHANNEL_URL, 'movie', 'Invalid subscription type.'),
     ('https://example.com/@example', 'channel', 'Not a YouTube URL.'),
+    ('https://www.youtube.com/feed/subscriptions', 'channel', NOT_DOWNLOADABLE_MESSAGE),
     (PLAYLIST_URL, 'channel', 'Wrong type selected. URL is a playlist, not a channel.'),
     (CHANNEL_URL, 'playlist', 'Wrong type selected. URL is a channel, not a playlist.'),
 ])
