@@ -94,13 +94,15 @@ def test_detect_youtube_type_cases(url, expected):
 
 
 # Every address of a video, playlist or channel is accepted, the forms detect_youtube_type leaves to
-# yt-dlp included: a clip, and a channel's old short address.
+# yt-dlp included: a clip, a YouTube Music album, and a channel's old short address.
 @pytest.mark.parametrize('url', [
     *(url for url, kind, _ in NORMALIZE_CASES if kind),
     f'https://youtu.be/?list={LIST_ID}',
     f'https://www.youtube.com/embed/videoseries?list={LIST_ID}',
     f'https://www.youtube.com/watch_popup?v={VIDEO_ID}',
     'https://www.youtube.com/clip/UgkxExampleExampleExample',
+    'https://music.youtube.com/browse/MPREb_Example',
+    f'https://www.youtube.com/e/{VIDEO_ID}',
     'https://www.youtube.com/SomeChannel',
     'https://www.youtube.com/SomeChannel/videos',
     'https://www.youtube.com/c/SomeChannel',
@@ -125,6 +127,7 @@ def test_names_download_accepts(url):
     'https://www.youtube.com/shorts/',
     'https://www.youtube.com/embed/videoseries',
     'https://www.youtube.com/channel/',
+    'https://music.youtube.com/browse/',
     'https://www.youtube.com/@',
     'https://youtu.be/',
 ])

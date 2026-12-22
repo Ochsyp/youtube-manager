@@ -130,14 +130,16 @@ def test_server_that_answers_is_kept(servers, tmp_path, behaviour, returncode):
     assert set(servers.hosts()) == {FIRST}
 
 
-# With neither server answering, the address stays, and yt-dlp's own retries go on with it.
-def test_two_silent_servers_leave_the_address_alone(servers, tmp_path):
-    servers.behaviour.update({FIRST: 'hang up', OTHER: 'hang up'})
+# When the other server is silent too, or refuses the file, the address stays, and yt-dlp's own
+# retries go on with it.
+@pytest.mark.parametrize('behaviour', ['hang up', 'forbid'])
+def test_other_server_must_serve_the_file(servers, tmp_path, behaviour):
+    servers.behaviour.update({FIRST: 'hang up', OTHER: behaviour})
 
     result = download(servers, tmp_path)
 
     assert result.returncode == 1
-    assert f'Neither {FIRST} nor {OTHER} answers' in result.stderr
+    assert f'{FIRST} does not answer, and {OTHER} does not serve the file' in result.stderr
     assert servers.hosts().count(OTHER) == 1
     assert servers.hosts()[-1] == FIRST
 

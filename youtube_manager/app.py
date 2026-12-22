@@ -454,7 +454,7 @@ NOT_DOWNLOADABLE_MESSAGE = (
 
 
 # Whether a YouTube URL can name a video, playlist or channel at all. False for YouTube's other
-# pages, such as the search results, which yt-dlp cannot download.
+# pages, such as the search results.
 def names_download(url: str) -> bool:
     parsed = urlparse(with_scheme(url))
     qs = parse_qs(parsed.query)
@@ -466,7 +466,8 @@ def names_download(url: str) -> bool:
     segments = [segment for segment in parsed.path.split('/') if segment]
     if not segments or segments[0] == '@':
         return False
-    if segments[0] in ('channel', 'c', 'user', 'clip'):
+    # /browse/ is YouTube Music's address of an album or artist, /e/ a short form of /embed/.
+    if segments[0] in ('channel', 'c', 'user', 'clip', 'browse', 'e'):
         return len(segments) > 1
     return segments[0].lower() not in YOUTUBE_PAGES
 

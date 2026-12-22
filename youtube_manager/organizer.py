@@ -1333,12 +1333,13 @@ def notify_jellyfin(tick: Callable[[], bool]) -> None:
 
 
 # Send one library refresh and return Jellyfin's answer. The Authorization header is the one form
-# every Jellyfin release reads: 12.0 dropped X-Emby-Token. A redirect is not followed, so the
+# every Jellyfin release reads. requests replaces it when JELLYFIN_URL holds a proxy's user name and
+# password; X-Emby-Token, which Jellyfin before 12 reads, still carries the token then. A redirect is not followed, so the
 # token never reaches a host that JELLYFIN_URL does not name.
 def post_jellyfin_refresh(url: str, token: str) -> requests.Response:
     return requests.post(
         f"{url.rstrip('/')}/Library/Refresh",
-        headers={'Authorization': f'MediaBrowser Token="{token}"'},
+        headers={'Authorization': f'MediaBrowser Token="{token}"', 'X-Emby-Token': token},
         allow_redirects=False,
         # Jellyfin often serves a self-signed certificate on an internal network; SECURITY.md,
         # Known exposure, explains the trade-off.

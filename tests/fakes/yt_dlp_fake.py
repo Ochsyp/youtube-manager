@@ -41,7 +41,7 @@ HANG_SECONDS = 3600
 # Options that consume the next argument; every other dashed argument is a flag.
 VALUE_OPTIONS = {
     '-P', '--paths', '-o', '--output', '--extractor-args', '--convert-thumbnails', '--proxy',
-    '--parse-metadata',
+    '--parse-metadata', '--plugin-dirs', '--use-postprocessor',
 }
 
 # An output-template field, "%(title)s", or one cut to N bytes, "%(title).150B"; either may name

@@ -7,7 +7,7 @@
 # the first one again. Both serve the same file, so a partial download resumes on either.
 #
 # Runs as a postprocessor at `before_dl`: it asks each chosen format's server for one byte and
-# rewrites the address only when that server failed every try and the other one answered.
+# rewrites the address only when that server failed every try and the other one served the byte.
 # -------------------------------------------------------
 
 import re
@@ -42,17 +42,18 @@ def other_server_url(url: str) -> str | None:
 
 
 class ServerFallbackPP(PostProcessor):
-    # Whether the server behind `url` answers at all. An HTTP error is an answer: yt-dlp's own
-    # handling of it stays in charge.
-    def _answers(self, url: str, headers: dict) -> bool:
+    # What the server behind `url` does with a request for one byte: 'serves' it, 'refuses' it with
+    # an HTTP error, or stays 'silent'.
+    def _ask(self, url: str, headers: dict) -> str:
         try:
             self._downloader.urlopen(Request(url, headers={**headers, 'Range': 'bytes=0-0'})).close()
         except HTTPError as exc:
             exc.close()
+            return 'refuses'
         except RequestError as exc:
             self.write_debug(f'{urlsplit(url).hostname}: {exc}')
-            return False
-        return True
+            return 'silent'
+        return 'serves'
 
     def run(self, info):
         # One answer per server: a video's two streams usually come from the same one.
@@ -66,12 +67,13 @@ class ServerFallbackPP(PostProcessor):
             other_host = urlsplit(other).hostname
             if host not in use_other:
                 headers = media.get('http_headers') or {}
-                silent = not any(self._answers(url, headers) for _ in range(TRIES))
-                use_other[host] = silent and self._answers(other, headers)
+                # A first server that refuses is kept: yt-dlp's own handling of the error decides.
+                silent = all(self._ask(url, headers) == 'silent' for _ in range(TRIES))
+                use_other[host] = silent and self._ask(other, headers) == 'serves'
                 if use_other[host]:
                     self.to_screen(f'{host} does not answer; downloading from {other_host}')
                 elif silent:
-                    self.report_warning(f'Neither {host} nor {other_host} answers')
+                    self.report_warning(f'{host} does not answer, and {other_host} does not serve the file')
             if use_other[host]:
                 media['url'] = other
         return [], info

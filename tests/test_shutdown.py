@@ -654,8 +654,8 @@ def test_refresh_is_still_sent_after_a_stop(caplog, monkeypatch, jellyfin):
     assert any('Requested Jellyfin' in message for message in messages_at(caplog, logging.INFO))
 
 
-# The token goes in the Authorization header, the only one that Jellyfin 12 reads and one that
-# every earlier release reads too.
+# The token goes in the Authorization header, the only one that Jellyfin 12 reads, and in the older
+# one, which is left when requests puts the credentials of JELLYFIN_URL into Authorization.
 def test_refresh_sends_the_token_in_the_authorization_header(monkeypatch, jellyfin):
     sent = []
     monkeypatch.setattr(
@@ -665,7 +665,9 @@ def test_refresh_sends_the_token_in_the_authorization_header(monkeypatch, jellyf
 
     organizer.notify_jellyfin(tick=lambda: True)
 
-    assert sent == [{'Authorization': 'MediaBrowser Token="not-a-real-token"'}]
+    assert sent == [{
+        'Authorization': 'MediaBrowser Token="not-a-real-token"', 'X-Emby-Token': 'not-a-real-token',
+    }]
 
 
 # A refresh reports its result from the calling thread, with or without a stop: a refused token is
