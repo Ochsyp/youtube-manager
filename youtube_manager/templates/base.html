@@ -381,6 +381,20 @@
             });
         }
 
+        // Ask before a bulk delete, in words that fit the checked rows it would act on: files go
+        // for good, while an entry without one only leaves the list.
+        function confirmBulkDelete() {
+            var deletable = Array.prototype.slice.call(
+                document.querySelectorAll('.row-select:checked[data-deletable="1"]')
+            );
+            var anyFiles = deletable.some(function (cb) {
+                return cb.dataset.hasFiles === '1';
+            });
+            return confirm(anyFiles
+                ? 'Delete all selected items and their files? This cannot be undone.'
+                : 'Remove the selected entries from the list? They have no finished files.');
+        }
+
         // Remove the flash banner immediately, used by the "Dismiss" button and back/forward cache handling.
         function cleanupFlash() {
             const flash = document.getElementById('flash-message');

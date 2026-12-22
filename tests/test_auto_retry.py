@@ -487,3 +487,25 @@ def test_playlist_with_a_give_up_yields_to_a_web_delete(monkeypatch, db, make_jo
     assert (row(db, spent.id).status, row(db, spent.id).error) == ('failed', ERROR)
     assert row(db, parent.id).status == 'failed'
     assert cleaned == []
+
+
+# An address yt-dlp does not support never works, so its job stays failed, whether it asked for a
+# video or a playlist and whatever warnings came first. Another failure is retried in the same
+# pass, and the Retry button still works.
+def test_unsupported_url_is_not_retried(client, monkeypatch, db, make_job, library):
+    refused = 'ERROR: Unsupported URL: https://www.youtube.com/results'
+    video = make_job(status='failed', error=refused, auto_retry_attempts=4,
+                     next_auto_retry_at=minutes(-1))
+    playlist = make_job(status='failed', error=f'WARNING: example\n{refused}',
+                        request_type='playlist')
+    other = failed_video(make_job)
+
+    retry_pass(monkeypatch, T0)
+
+    assert row(db, video.id).status == 'failed'
+    assert row(db, video.id).error == refused
+    assert row(db, playlist.id).status == 'failed'
+    assert row(db, other.id).status == 'queued'
+
+    client.post(f'/retry/{video.id}', follow_redirects=False)
+    assert row(db, video.id).status == 'queued'

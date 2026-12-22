@@ -49,14 +49,14 @@
             </form>
         {% endif %}
 
-        {# Delete removes the downloaded file(s) and marks the job deleted (the row itself is
-           kept for history). Only offered for a top-level job that isn't currently in progress,
-           and only when there's actually something to delete: a file of its own, or children
-           whose files could be deleted. #}
-        {% if show_delete and not job.parent_id and effective_status not in CANCELABLE_EFFECTIVE_STATUSES and (job.filename or job.children) %}
+        {# Delete removes the downloaded file(s), if any, and marks the job deleted, which no list
+           shows. jobstate.is_deletable says when it is offered. #}
+        {% if show_delete and is_deletable(job) %}
+            {% set confirm_text = 'Delete this download and its file(s)? This cannot be undone.' if has_files(job)
+               else 'Remove this entry from the list? It has no finished file.' %}
             <form action="/job/{{ job.id }}/delete" method="post" style="margin:0;"
-                  onsubmit="return confirm('Delete this download and its file(s)? This cannot be undone.');">
-                <button class="button-danger">Delete</button>
+                  onsubmit='return confirm({{ confirm_text | tojson }});'>
+                <button class="button-danger">{{ 'Delete' if has_files(job) else 'Remove' }}</button>
             </form>
         {% endif %}
     </div>

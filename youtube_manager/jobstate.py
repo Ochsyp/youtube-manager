@@ -236,6 +236,22 @@ def is_in_progress(job) -> bool:
     return compute_effective_status(job) in CANCELABLE_EFFECTIVE_STATUSES
 
 
+# Whether the UI has a file to delete for this job: its own, or one of a child's.
+def has_files(job) -> bool:
+    return bool(job.filename) or any(child.filename for child in child_jobs(job))
+
+
+# Whether the UI offers Delete: on a top-level job that has stopped and has a file or children, or
+# that failed or was cancelled without either, which only leaves the list. Asked for the button on
+# the row, on the job's page and for the bulk action, so the three always agree.
+def is_deletable(job) -> bool:
+    if job.parent_id or is_in_progress(job):
+        return False
+    if job.filename or child_jobs(job):
+        return True
+    return compute_effective_status(job) in FAILED_OR_CANCELLED
+
+
 # Settle a parent's stored status by resolve_parent_status()'s rule, as compute_effective_status()
 # shows it; both processes use this.
 # A stored 'cancelled' or 'deleted' stands, a pending cancel on a parent in flight settles it as

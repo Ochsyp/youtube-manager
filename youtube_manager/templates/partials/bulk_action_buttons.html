@@ -10,5 +10,5 @@
     <button type="submit" id="bulk-redownload-btn" form="bulk-form" formaction="/bulk/redownload" class="button-secondary"
             style="display:none" onclick="return confirm('Fetch fresh metadata for all selected items?');">Fetch Metadata for Selected</button>
     <button type="submit" id="bulk-delete-btn" form="bulk-form" formaction="/bulk/delete" class="button-danger"
-            style="display:none" onclick="return confirm('Delete all selected items and their files? This cannot be undone.');">Delete Selected</button>
+            style="display:none" onclick="return confirmBulkDelete();">Delete Selected</button>
 {% endif %}

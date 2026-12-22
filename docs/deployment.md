@@ -29,7 +29,7 @@ flowchart LR
 1. The browser reaches the web container only through the reverse proxy.
 2. The web UI (FastAPI with Jinja2 templates, under uvicorn) writes jobs and subscriptions into
    the SQLite database, which runs in WAL mode. It also deletes a job's files when you delete
-   the job.
+   the job. A failed or cancelled job without a file can be removed from the list the same way.
 3. The worker reads the jobs from the same database. Its job loop drives yt-dlp, the
    subscriptions and the organizer.
 4. yt-dlp gets PO tokens from the bgutil provider (the `bgutil-provider` service) and downloads
@@ -124,7 +124,11 @@ yt-dlp takes its proxy from `HTTP_PROXY` and `HTTPS_PROXY`. It reaches the hosts
 ## Retries and stops
 
 **Retries.** A failed download is retried automatically. The wait starts at 5 minutes and doubles
-up to 6 hours. It survives a restart, and the retries stop after 8 (about 17 hours).
+up to 6 hours. It survives a restart, and the retries stop after 8 (about 17 hours). An address
+that yt-dlp does not support is not retried.
+
+**Silent servers.** YouTube names two servers for most videos. When the first does not answer two
+tries in a row, the download goes to the other one and keeps what it already has.
 
 **Restarts.** After a restart, the worker puts each job it left unfinished back where its work
 can start again. A job with a cancel pending is cancelled instead.

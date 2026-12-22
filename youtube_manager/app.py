@@ -57,6 +57,8 @@ from youtube_manager.jobstate import (
     compute_parent_progress,
     compute_parent_speed,
     format_children_summary,
+    has_files,
+    is_deletable,
     is_in_progress,
     is_retriable,
     reset_job_for_retry,
@@ -64,7 +66,7 @@ from youtube_manager.jobstate import (
     settle_parent,
 )
 from youtube_manager.media import extract_youtube_id
-from youtube_manager.organizer import remove_downloaded_files
+from youtube_manager.organizer import remove_downloaded_files, remove_staging_leftovers
 
 # Install the shared log format before anything else emits a line, including
 # uvicorn's own startup/access logging -- see applog.py.
@@ -437,6 +439,41 @@ def detect_youtube_type(url: str) -> Optional[str]:
     return None
 
 
+# First path segments that name a page of YouTube itself. Any other one can be a channel's old
+# short address, youtube.com/<name>, which yt-dlp resolves.
+YOUTUBE_PAGES = frozenset({
+    'about', 'account', 'attribution_link', 'browse', 'c', 'channel', 'clip', 'e', 'embed',
+    'explore', 'feed', 'feeds', 'get_video_info', 'hashtag', 'iframe_api', 'index', 'live', 'logout',
+    'movies', 'oembed', 'oops', 'playlist', 'post', 'redirect', 'results', 'search', 'shared',
+    'shorts', 'signin', 'source', 'storefront', 't', 'trending', 'upload', 'user', 'v', 'w', 'watch',
+    'watch_popup',
+})
+
+NOT_DOWNLOADABLE_MESSAGE = (
+    'That address is no video, playlist or channel. Open the one you want on YouTube and paste '
+    'the address of its page.'
+)
+
+
+# Whether a YouTube URL can name a video, playlist or channel at all. False for YouTube's other
+# pages, such as the search results.
+def names_download(url: str) -> bool:
+    parsed = urlparse(with_scheme(url))
+    qs = parse_qs(parsed.query)
+    if 'v' in qs or 'list' in qs:
+        return True
+    domain = youtube_domain(url)
+    if domain == 'youtu.be' or path_video_id(domain, parsed.path):
+        return path_video_id(domain, parsed.path) is not None
+    segments = [segment for segment in parsed.path.split('/') if segment]
+    if not segments or segments[0] == '@':
+        return False
+    # /browse/ is YouTube Music's address of an album or artist, /e/ a short form of /embed/.
+    if segments[0] in ('channel', 'c', 'user', 'clip', 'browse', 'e'):
+        return len(segments) > 1
+    return segments[0].lower() not in YOUTUBE_PAGES
+
+
 # =======================================================
 #                  REQUEST VALIDATION
 # =======================================================
@@ -467,6 +504,8 @@ templates.env.globals['compute_effective_status'] = compute_effective_status
 templates.env.globals['compute_parent_progress'] = compute_parent_progress
 templates.env.globals['compute_parent_speed'] = compute_parent_speed
 templates.env.globals['format_children_summary'] = format_children_summary
+templates.env.globals['has_files'] = has_files
+templates.env.globals['is_deletable'] = is_deletable
 templates.env.globals['is_in_progress'] = is_in_progress
 templates.env.globals['is_retriable'] = is_retriable
 templates.env.globals['CANCELABLE_EFFECTIVE_STATUSES'] = CANCELABLE_EFFECTIVE_STATUSES
@@ -660,12 +699,25 @@ def cancel_job(job_id: int) -> None:
         db.commit()
 
 
-# Removes the files but keeps the row, marked 'deleted', for history; returns (deleted, skipped). A
-# playlist/channel parent delegates to each child first. Active jobs are skipped: the worker may be
-# writing those files. Never touches the database, so the caller's write lock stays unheld.
-def delete_job_files(job: Download) -> tuple[int, int]:
+# What a failed or cancelled job without a file left in staging, such as a partial download. The row
+# leaves every list, so nothing would clean it up later. A failure is logged and never stops the
+# removal.
+def discard_leftovers(job: Download) -> None:
+    try:
+        remove_staging_leftovers(job)
+    except Exception as exc:
+        logging.warning('Job %s: could not remove staging leftovers: %s', job.id, exc)
+
+
+# Removes the files but keeps the row, marked 'deleted', which no list shows: subscriptions still
+# know the video by it, and adding the URL again requeues it. Returns (rows with a file, rows
+# without one, active rows skipped). A playlist/channel parent delegates to each child first.
+# Active jobs are skipped: the worker may be writing those files. Writes nothing to the database,
+# so the caller's write lock stays unheld.
+def delete_job_files(job: Download) -> tuple[int, int, int]:
     targets = job.children if (job.parent_id is None and job.children) else [job]
     deleted = 0
+    removed = 0
     skipped_active = 0
     for target in targets:
         if target.status in ACTIVE_STATUS_SET:
@@ -677,28 +729,42 @@ def delete_job_files(job: Download) -> tuple[int, int]:
             continue
         # Files first, then every path on the row that pointed at them -- a leftover filename or
         # sidecar would let find_existing_media() adopt the job as complete on its next retry.
-        remove_downloaded_files(target)
+        if target.filename:
+            remove_downloaded_files(target)
+            deleted += 1
+        else:
+            if target.status in FAILED_OR_CANCELLED:
+                discard_leftovers(target)
+            removed += 1
         target.filename = None
         target.metadata_file = None
         target.thumbnail = None
         target.organized_at = None
+        # The worker may still be in a lookup for a cancelled job, or an automatic retry may have
+        # just taken up a failed one: it stops only by the flag. Queuing the row again clears it.
+        target.cancel_requested = target.status in FAILED_OR_CANCELLED
         target.status = 'deleted'
-        target.cancel_requested = False
-        deleted += 1
 
     # Mirror the deletion onto the parent once no child is still active.
     if job.parent_id is None and job.children and not any(c.status in ACTIVE_STATUS_SET for c in job.children):
         job.status = 'deleted'
         job.filename = None
 
-    return deleted, skipped_active
+    return deleted, removed, skipped_active
 
 
-# Flash wording for a delete; the "left alone" clause appears only when something was skipped.
-def describe_deletion(deleted: int, skipped_active: int) -> str:
+# Flash wording for a delete; the entries without a file and the "left alone" clause appear only
+# when there are some.
+def describe_deletion(deleted: int, removed: int, skipped_active: int) -> str:
+    parts = []
+    if deleted or not removed:
+        parts.append(f'deleted {deleted} file(s)')
+    if removed:
+        parts.append(f'removed {removed} without a file from the list')
     if skipped_active:
-        return f'Deleted {deleted} file(s); {skipped_active} still in progress were left alone.'
-    return f'Deleted {deleted} file(s).'
+        parts.append(f'{skipped_active} still in progress were left alone')
+    message = '; '.join(parts)
+    return f'{message[0].upper()}{message[1:]}.'
 
 
 # Deletes one job's files in its own session and returns the flash wording. The row survives,
@@ -710,13 +776,13 @@ def delete_job(job_id: int) -> str:
         if not job:
             return 'Job not found.'
 
-        deleted, skipped_active = delete_job_files(job)
+        deleted, removed, skipped_active = delete_job_files(job)
         # After the files are gone: loading the parent may autoflush and take the write lock.
         if job.parent_id is not None:
             settle_idle_parent(job.parent)
         db.commit()
 
-    return describe_deletion(deleted, skipped_active)
+    return describe_deletion(deleted, removed, skipped_active)
 
 
 # Deletes the subscription row in its own session; a missing id is a no-op. Downloads it already
@@ -821,6 +887,8 @@ def add(url: str = Form(...), request_type: str = Form(...)):
     url = url.strip()
     if not youtube_domain(url):
         return redirect_with_flash('/', 'Not a YouTube URL.')
+    if not names_download(url):
+        return redirect_with_flash('/', NOT_DOWNLOADABLE_MESSAGE)
 
     # Classified before normalising, not after: normalising first rewrites a
     # watch+list URL to its playlist and destroys the `v=` that decides the type.
@@ -979,6 +1047,8 @@ def add_subscription(
     url = url.strip()
     if not youtube_domain(url):
         return redirect_with_flash('/subscriptions', 'Not a YouTube URL.')
+    if not names_download(url):
+        return redirect_with_flash('/subscriptions', NOT_DOWNLOADABLE_MESSAGE)
 
     # Classified before normalising -- see /add.
     detected = validate_url_type(url, subscription_type)
@@ -1400,10 +1470,12 @@ def bulk_delete(job_ids: list[int] = Form(default=[]), return_to: str = Form('/h
         # deletions, which is exactly when the worker starts failing on "database is locked".
         jobs = load_jobs(db, job_ids)
         deleted = 0
+        removed = 0
         skipped_active = 0
         for job in jobs:
-            job_deleted, job_skipped = delete_job_files(job)
+            job_deleted, job_removed, job_skipped = delete_job_files(job)
             deleted += job_deleted
+            removed += job_removed
             skipped_active += job_skipped
         # A deleted child may leave its parent settled; settled only once every file is gone, as
         # loading a parent may autoflush and take the write lock.
@@ -1412,7 +1484,7 @@ def bulk_delete(job_ids: list[int] = Form(default=[]), return_to: str = Form('/h
                 settle_idle_parent(job.parent)
         db.commit()
 
-    message = describe_deletion(deleted, skipped_active) if jobs else 'No items selected.'
+    message = describe_deletion(deleted, removed, skipped_active) if jobs else 'No items selected.'
     return redirect_with_flash(safe_return_path(return_to), message)
 
 

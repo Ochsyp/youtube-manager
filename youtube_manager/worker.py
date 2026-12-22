@@ -95,6 +95,14 @@ def ytdlp_common_args() -> list[str]:
         args += ['--extractor-args', f'youtubepot-bgutilhttp:base_url={POT_PROVIDER_URL}']
     return args
 
+
+# This app's yt-dlp plugins, beside the installed ones such as bgutil's. The plugin moves a
+# download to the video's other server when the first does not answer.
+YTDLP_PLUGIN_DIR = Path(__file__).resolve().parent / 'ytdlp_plugins'
+SERVER_FALLBACK_ARGS = [
+    '--plugin-dirs', str(YTDLP_PLUGIN_DIR), '--use-postprocessor', 'ServerFallback:when=before_dl',
+]
+
 # Sleep intervals for the worker loop and its sub-tasks. The organizer runs every 5 minutes, and
 # subscription checks every 30 minutes, so a failed job is retried at the next organizer pass.
 ORGANIZER_INTERVAL_SECONDS = 300
@@ -1618,7 +1626,9 @@ def create_child_jobs(parent: Download, video_ids: Iterable[str]) -> int:
             return 0
 
         if parent.cancel_requested:
-            parent.status = 'cancelled'
+            # Removed from the list since it was cancelled, the row stays removed.
+            if parent.status != 'deleted':
+                parent.status = 'cancelled'
             db.commit()
             return 0
 
@@ -1747,7 +1757,8 @@ def create_child_jobs(parent: Download, video_ids: Iterable[str]) -> int:
                     child.cancel_requested = True
                     child.progress = None
                     child.speed = None
-            parent.status = 'cancelled'
+            if parent.status != 'deleted':
+                parent.status = 'cancelled'
             db.commit()
             log(f'Parent {parent.id}: cancelled during child creation')
             return added
@@ -1953,6 +1964,10 @@ def auto_retry_delay(attempts: int) -> timedelta:
     return timedelta(seconds=min(RETRY_INTERVAL_SECONDS * 2 ** attempts, RETRY_BACKOFF_MAX_SECONDS))
 
 
+# yt-dlp's error for an address it can never download, alone or after the warnings of a lookup.
+UNSUPPORTED_URL_ERROR = re.compile(r'^ERROR: (?:\[[^\]]*\] )?Unsupported URL\b', re.MULTILINE)
+
+
 # Retry failed videos with doubling waits; a cancel, pending or done, on a video or its top row is
 # never retried. Count and next time live on the row, so a restart keeps the schedule.
 # After MAX_AUTO_RETRIES a video is given up: error set, one ERROR line per pass, staging cleaned.
@@ -2005,6 +2020,9 @@ def retry_failed_jobs() -> None:
         def retry_one(target: Download) -> bool:
             nonlocal deferred
             if target.cancel_requested:
+                return False
+            # No retry can help an address yt-dlp does not support. The Retry button still works.
+            if target.status == 'failed' and UNSUPPORTED_URL_ERROR.search(target.error or ''):
                 return False
             if is_parent_request(target):
                 return reset_job_for_retry(target, frozenset({'failed'}))
@@ -2748,6 +2766,7 @@ def build_download_command(url: str, output_template: str, job_id: int) -> list[
     command = [
         'yt-dlp',
         *ytdlp_common_args(),
+        *SERVER_FALLBACK_ARGS,
         '--write-description',
         '--write-info-json',
         '--write-thumbnail',
