@@ -7,6 +7,20 @@ describes.
 
 ## [Unreleased]
 
+## [1.2.9] - 2026-12-22
+
+A patch release with four fixes, among them the library refresh on Jellyfin 12. It changes no
+setting, volume or schema, so nothing has to change on a host and going back to 1.2.8 needs no
+step. yt-dlp stays at 2026.12.12 and the bgutil plugin at 2.0.2, so the PO-token provider stays
+at 2.0.2.
+
+### Changed
+
+- The image ships FastAPI 0.168.3 instead of 0.168.1, Starlette 1.11.0 instead of 1.10.0, uvicorn
+  0.58.0 instead of 0.57.0, python-multipart 0.0.37 instead of 0.0.34, and opentelemetry-api 1.46.2
+  instead of 1.46.1.
+  ([#87](https://github.com/Ochsyp/youtube-manager/pull/87))
+
 ### Fixed
 
 - Jellyfin 12 scans the library after a download again: the refresh sends its API key in the
@@ -19,7 +33,8 @@ describes.
   a hint on what to paste. A job that fails with "Unsupported URL" is no longer retried by itself.
   ([#88](https://github.com/Ochsyp/youtube-manager/pull/88))
 - A failed or cancelled entry without a file can be removed from the list, one by one or with the
-  bulk button. It used to stay there for good. Adding the same address again queues it again.
+  bulk button. It used to stay there for good. A partial download it left in staging goes with it.
+  Adding the same address again queues it again.
   ([#88](https://github.com/Ochsyp/youtube-manager/pull/88))
 
 ## [1.2.8] - 2026-12-19
@@ -739,7 +754,8 @@ plugin refuses a provider of another major release and warns about any other dif
 - No reverse-proxy name is built in. Before deploying, set `YTM_ALLOWED_HOSTS` on the web service
   to the name the proxy serves the UI under, or every request through the proxy gets 400.
 
-[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.8...HEAD
+[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.9...HEAD
+[1.2.9]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.8...v1.2.9
 [1.2.8]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.7...v1.2.8
 [1.2.7]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.6...v1.2.7
 [1.2.6]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.5...v1.2.6
