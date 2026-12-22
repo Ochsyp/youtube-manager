@@ -65,7 +65,7 @@ mkdir -p library staging && sudo chown 1000:1000 library staging
    it replaces an existing `.env`:
 
 ```sh
-echo 'YTM_VERSION=1.2.8' > .env
+echo 'YTM_VERSION=1.2.9' > .env
 ```
 
    In production, pin the digest that the release notes list as well:
