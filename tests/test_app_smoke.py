@@ -25,16 +25,15 @@ def test_health(client):
     assert response.json() == {'status': 'ok'}
 
 
-# The dashboard renders on an empty database with the add form, the queue table's empty-state
-# row and no bulk-action buttons.
+# The dashboard renders on an empty database with the add form, the words for an empty
+# queue and no button for every row.
 def test_index_renders_empty_queue(client):
     response = client.get('/')
     assert response.status_code == 200
     assert response.headers['content-type'].startswith('text/html')
     body = response.text
     assert 'action="/add"' in body
-    assert 'Active Queue' in body
-    assert 'No downloads' in body
+    assert 'Nothing is downloading' in body
     assert 'action="/cancel-all"' not in body
     assert 'action="/retry-all"' not in body
 
@@ -60,7 +59,7 @@ def test_add_video_queues_row(client, db):
     # The redirect target shows the flash message and lists the new job.
     page = client.get('/')
     assert 'Video queued.' in page.text
-    assert 'No downloads' not in page.text
+    assert 'Nothing is downloading' not in page.text
 
 
 # The dashboard's change check reads one value, max(updated_at), in one SELECT, and still sees a
@@ -101,7 +100,7 @@ def test_queue_poll_max_uses_updated_at_index(db):
 
 
 # Each way a Download row is written moves its updated_at, which the one-value check relies on:
-# an ORM change (Retry), the conditional bulk update behind Fetch Metadata, and the worker's
+# an ORM change (Retry), the conditional bulk update behind Refresh details, and the worker's
 # update_job.
 def test_every_download_write_moves_updated_at(client, db, make_job):
     retried = make_job(youtube_id='aaaaaaaaaaa', status='failed', updated_at=EARLIER)

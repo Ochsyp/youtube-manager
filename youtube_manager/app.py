@@ -7,23 +7,25 @@
 # are async but do no I/O.
 # -------------------------------------------------------
 
+import json
 import logging
 import os
 import sqlite3
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
-from urllib.parse import parse_qs, urlparse, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlparse, urlsplit
 
 from youtube_manager import VERSION, applog
 
 from fastapi import FastAPI, Form, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import PlainTextResponse, RedirectResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import aliased, joinedload, selectinload
 from starlette.datastructures import Headers
@@ -42,7 +44,6 @@ from youtube_manager.database import (
 from youtube_manager.jobstate import (
     ACTIVE_STATUSES,
     ACTIVE_STATUS_SET,
-    CANCELABLE_EFFECTIVE_STATUSES,
     FAILED_OR_CANCELLED,
     HISTORY_STATUSES,
     MAX_AUTO_RETRIES,
@@ -56,14 +57,22 @@ from youtube_manager.jobstate import (
     compute_effective_status,
     compute_parent_progress,
     compute_parent_speed,
+    display_speed,
     format_children_summary,
     has_files,
     is_deletable,
     is_in_progress,
     is_retriable,
+    next_try,
+    parse_progress_value,
+    queue_group,
     reset_job_for_retry,
     restart_auto_retry,
+    running_video,
     settle_parent,
+    stopped_reason,
+    summarize_children,
+    video_position,
 )
 from youtube_manager.media import extract_youtube_id
 from youtube_manager.organizer import remove_downloaded_files, remove_staging_leftovers
@@ -72,9 +81,10 @@ from youtube_manager.organizer import remove_downloaded_files, remove_staging_le
 # uvicorn's own startup/access logging -- see applog.py.
 applog.configure()
 
-# The templates directory is relative to this file, so the app can be run from anywhere.
+# Both directories are relative to this file, so the app can be run from anywhere.
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = BASE_DIR / 'templates'
+STATIC_DIR = BASE_DIR / 'static'
 
 
 # Only this process creates the schema, and the worker blocks in database.wait_for_schema until it
@@ -94,10 +104,19 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
 # registered, so a template can call them without each route passing them in.
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
+# The style, script, logo and icons, all served from here: the content security policy lets a page
+# load nothing from another site. Pages add ?v=<release> to each address, so a browser never pairs
+# a new page with a style it kept from the release before.
+app.mount('/static', StaticFiles(directory=STATIC_DIR), name='static')
+templates.env.globals['VERSION'] = VERSION
+
 # What the add form may submit; validate_request_type() rejects anything else. Each names a shape
 # of YouTube URL rather than a download option, and the two parent types expand into child jobs.
 VALID_REQUEST_TYPES = ('video', 'playlist', 'channel')
 FLASH_COOKIE_NAME = 'flash_message'
+
+# How many of the last day's finished downloads the start page lists; History has them all.
+FINISHED_SHOWN = 5
 
 # History grows without bound, so the page renders a slice of it at a time.
 HISTORY_PAGE_SIZE = 50
@@ -120,7 +139,7 @@ SAFE_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
 # Sec-Fetch-Site values for a request from this app's own pages, or one typed into the address bar.
 TRUSTED_FETCH_SITES = frozenset({'same-origin', 'none'})
 
-# 'unsafe-inline' because the templates' scripts, styles and event handlers are all inline.
+# 'unsafe-inline' because the templates keep small scripts and event handlers inline.
 # Referrer-Policy is same-origin, not no-referrer: no-referrer makes a same-origin form post send
 # `Origin: null`, which CrossOriginGuard refuses.
 SECURITY_HEADERS = (
@@ -228,15 +247,53 @@ app.add_middleware(SecurityHeaders)
 #             FLASH MESSAGES AND RENDERING
 # =======================================================
 
-# The message the last response left behind, or None. Reading it does not clear the cookie --
-# render_template deletes it once the message has been rendered.
-def get_flash_message(request: Request) -> Optional[str]:
-    return request.cookies.get(FLASH_COOKIE_NAME)
+# What an action leaves for the next page to say. `refused` marks one that changed nothing because
+# of what was asked. A refused address also carries itself and the kind picked for it, so the form
+# can show both again.
+class Flash(NamedTuple):
+    message: str
+    refused: bool = False
+    address: Optional[str] = None
+    kind: Optional[str] = None
+
+
+# Browsers drop a cookie above 4096 bytes, name and attributes included, and the message with it.
+FLASH_MAX_LENGTH = 3500
+
+
+# `flash` as a cookie value: JSON, percent-encoded because a cookie holds neither quotes nor
+# letters outside Latin-1. An address too long for a cookie is left out.
+def encode_flash(flash: Flash) -> str:
+    value = quote(json.dumps(flash._asdict()))
+    if len(value) > FLASH_MAX_LENGTH and flash.address:
+        return encode_flash(flash._replace(address=None))
+    return value
+
+
+# The Flash in a cookie value, or None for one encode_flash did not write: the value comes from the
+# browser, and the release before stored plain text.
+def decode_flash(value: Optional[str]) -> Optional[Flash]:
+    try:
+        fields = json.loads(unquote(value or ''))
+    except ValueError:
+        return None
+    if not isinstance(fields, dict):
+        return None
+    message, address, kind = (fields.get(name) for name in ('message', 'address', 'kind'))
+    if not isinstance(message, str) or not message:
+        return None
+    return Flash(
+        message,
+        fields.get('refused') is True,
+        address if isinstance(address, str) else None,
+        kind if kind in VALID_REQUEST_TYPES else None,
+    )
 
 
 # Short-lived on purpose: it must outlive the redirect but not a later refresh.
-def set_flash_message(response: RedirectResponse, message: str) -> None:
-    response.set_cookie(FLASH_COOKIE_NAME, message, max_age=10, httponly=True, samesite='lax')
+def set_flash(response: RedirectResponse, flash: Flash) -> None:
+    response.set_cookie(
+        FLASH_COOKIE_NAME, encode_flash(flash), max_age=10, httponly=True, samesite='lax')
 
 
 # Redirects to `url` with 303, so the browser follows a POSTed form action with a GET. A falsy
@@ -244,25 +301,34 @@ def set_flash_message(response: RedirectResponse, message: str) -> None:
 def redirect_with_flash(url: str, message: Optional[str] = None) -> RedirectResponse:
     response = RedirectResponse(url, status_code=303)
     if message:
-        set_flash_message(response, message)
+        set_flash(response, Flash(message))
     return response
 
 
-# Renders `name`, then drops the flash cookie so a message shows exactly once.
+# redirect_with_flash() for a request that was refused, which the page shows as such. `address` and
+# `kind` are what a form sent, for the page that shows them again.
+def redirect_refused(
+    url: str, message: str, address: Optional[str] = None, kind: Optional[str] = None,
+) -> RedirectResponse:
+    response = RedirectResponse(url, status_code=303)
+    set_flash(response, Flash(message, True, address, kind))
+    return response
+
+
+# Renders `name` with the message the last response left as `flash`, then drops the cookie so the
+# message shows exactly once.
 def render_template(request: Request, name: str, context: dict):
-    flash_message = get_flash_message(request)
-    if flash_message:
-        context['flash_message'] = flash_message
+    cookie = request.cookies.get(FLASH_COOKIE_NAME)
 
     response = templates.TemplateResponse(
         request,
         name,
-        context,
+        {**context, 'flash': decode_flash(cookie)},
     )
 
     # Cleared only once the render has succeeded, so a template that raises leaves the message
     # waiting for the next page rather than swallowing it.
-    if flash_message:
+    if cookie:
         response.delete_cookie(FLASH_COOKIE_NAME)
 
     return response
@@ -312,6 +378,23 @@ def compute_latest_timestamp(
             timestamps.extend(latest_job_timestamp(child) for child in job.children)
 
     return max((t for t in timestamps if t is not None), default=None)
+
+
+# A stored time as UTC in ISO 8601, for the `datetime` of a <time> element; static/app.js turns it
+# into the device's own time zone. Empty for None.
+def isotime(value: Optional[datetime]) -> str:
+    moment = normalize_datetime(value)
+    return moment.isoformat(timespec='seconds') if moment else ''
+
+
+# The same time in words, for a browser that runs no script.
+def utc_text(value: Optional[datetime]) -> str:
+    moment = normalize_datetime(value)
+    return f'{moment:%d %b %H:%M} UTC' if moment else ''
+
+
+templates.env.filters['isotime'] = isotime
+templates.env.filters['utc_text'] = utc_text
 
 
 # =======================================================
@@ -439,6 +522,23 @@ def detect_youtube_type(url: str) -> Optional[str]:
     return None
 
 
+# detect_youtube_type() as patterns the start page's script can use, first match first: it picks the
+# kind as soon as an address is pasted. Written for JavaScript and Python alike. The server's own
+# check has the last word, so a shape missing here costs one click, not a wrong download.
+YOUTUBE_URL_START = r'^(?:https?://)?(?:[\w-]+\.)*'
+KIND_PATTERNS = (
+    ('video', YOUTUBE_URL_START + (
+        r'(?:youtube\.com/watch/?\?(?:[^#]*&)?v=[^&#]'
+        r'|(?:youtu\.be|youtube(?:-nocookie)?\.com/(?:shorts|embed|live|v))'
+        r'/(?!videoseries(?:[/?#]|$))[^/?#])')),
+    ('playlist', YOUTUBE_URL_START + (
+        r'(?:youtu\.be|youtube(?:-nocookie)?\.com)/'
+        r'(?:[^?#]*\?(?:[^#]*&)?list=[^&#]|playlist/?(?:[?#]|$))')),
+    ('channel', YOUTUBE_URL_START + r'youtube\.com/(?:@|(?:channel|c|user)/[^/?#])'),
+)
+templates.env.globals['KIND_PATTERNS'] = KIND_PATTERNS
+
+
 # First path segments that name a page of YouTube itself. Any other one can be a channel's old
 # short address, youtube.com/<name>, which yt-dlp resolves.
 YOUTUBE_PAGES = frozenset({
@@ -449,6 +549,9 @@ YOUTUBE_PAGES = frozenset({
     'watch_popup',
 })
 
+NOT_YOUTUBE_MESSAGE = (
+    'This is not a YouTube address. Copy it from the page of the video, playlist or channel.'
+)
 NOT_DOWNLOADABLE_MESSAGE = (
     'That address is no video, playlist or channel. Open the one you want on YouTube and paste '
     'the address of its page.'
@@ -504,11 +607,17 @@ templates.env.globals['compute_effective_status'] = compute_effective_status
 templates.env.globals['compute_parent_progress'] = compute_parent_progress
 templates.env.globals['compute_parent_speed'] = compute_parent_speed
 templates.env.globals['format_children_summary'] = format_children_summary
+templates.env.globals['display_speed'] = display_speed
 templates.env.globals['has_files'] = has_files
 templates.env.globals['is_deletable'] = is_deletable
 templates.env.globals['is_in_progress'] = is_in_progress
 templates.env.globals['is_retriable'] = is_retriable
-templates.env.globals['CANCELABLE_EFFECTIVE_STATUSES'] = CANCELABLE_EFFECTIVE_STATUSES
+templates.env.globals['next_try'] = next_try
+templates.env.globals['parse_progress_value'] = parse_progress_value
+templates.env.globals['running_video'] = running_video
+templates.env.globals['stopped_reason'] = stopped_reason
+templates.env.globals['summarize_children'] = summarize_children
+templates.env.globals['video_position'] = video_position
 templates.env.globals['FAILED_OR_CANCELLED'] = FAILED_OR_CANCELLED
 templates.env.globals['PARENT_REQUEST_TYPES'] = PARENT_REQUEST_TYPES
 
@@ -855,46 +964,85 @@ def query_downloads(statuses: tuple[str, ...], hide_stale_endings: bool = False)
         return results
 
 
+# The newest top-level jobs that finished in the last 24 hours, at most FINISHED_SHOWN. "Today"
+# would depend on the reader's time zone, which the server does not know. One whose video runs
+# again is left to the queue.
+def query_just_finished() -> list[Download]:
+    cutoff = datetime.now(timezone.utc) - timedelta(days=1)
+    with Session() as db:
+        jobs = (
+            apply_eager_loads(db.query(Download))
+            .filter(
+                Download.parent_id.is_(None),
+                Download.status == 'completed',
+                Download.completed_at >= cutoff,
+            )
+            .order_by(Download.completed_at.desc())
+            .limit(FINISHED_SHOWN)
+            .all()
+        )
+    return [job for job in jobs if compute_effective_status(job) == 'completed']
+
+
+# What the start page and its polled fragment show: every job of the queue in its group, and what
+# just finished. The waiting ones stand in the order the worker takes them, the stopped ones by
+# their last change, newest first. `return_to` is where a bulk action comes back to.
+def queue_context() -> dict:
+    jobs = query_downloads(QUEUE_STATUSES, hide_stale_endings=True)
+    groups: dict[str, list[Download]] = {'running': [], 'waiting': [], 'stopped': []}
+    for job in reversed(jobs):
+        groups[queue_group(job)].append(job)
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    groups['stopped'].sort(key=lambda job: compute_latest_timestamp(job) or oldest, reverse=True)
+    return {'jobs': jobs, **groups, 'finished': query_just_finished(), 'return_to': '/'}
+
+
 # =======================================================
 #             PAGE ROUTES AND FORM ACTIONS
 # =======================================================
 
-# GET /: the dashboard queue, with failed/cancelled entries older than a day dropped, plus the
+# GET /favicon.ico: the address a browser asks for on its own, whatever a page links.
+@app.get('/favicon.ico')
+def favicon():
+    return FileResponse(STATIC_DIR / 'favicon.ico', media_type='image/x-icon')
+
+
+# GET /: the start page with the queue, failed/cancelled entries older than a day dropped, plus the
 # timestamp its poller sends back as `since`.
 @app.get('/')
 def index(request: Request):
-    jobs = query_downloads(QUEUE_STATUSES, hide_stale_endings=True)
-
-    last_update = compute_latest_timestamp(jobs, include_children=False)
+    context = queue_context()
+    last_update = compute_latest_timestamp(context['jobs'], include_children=False)
 
     return render_template(
         request,
         'index.html',
-        {'jobs': jobs, 'last_update': last_update.isoformat() if last_update else ''},
+        {**context, 'last_update': last_update.isoformat() if last_update else ''},
     )
 
 
 # POST /add: validates the type, rejects anything that is not a YouTube URL, canonicalises it,
-# then queues or requeues. Every path ends in a redirect to / carrying a flash message,
-# rejections included.
+# then queues or requeues. Every path ends in a redirect to / carrying a flash message; a refusal
+# brings the address and its kind back into the form.
 @app.post('/add')
 def add(url: str = Form(...), request_type: str = Form(...)):
     if not validate_request_type(request_type):
-        return redirect_with_flash('/', 'Invalid request type.')
+        return redirect_refused('/', 'Invalid request type.', url)
 
     # Anything queued here is handed to yt-dlp by the worker, and only YouTube URLs
     # normalise, carry an id the organizer can file under, or belong on this service.
     url = url.strip()
     if not youtube_domain(url):
-        return redirect_with_flash('/', 'Not a YouTube URL.')
+        return redirect_refused('/', NOT_YOUTUBE_MESSAGE, url, request_type)
     if not names_download(url):
-        return redirect_with_flash('/', NOT_DOWNLOADABLE_MESSAGE)
+        return redirect_refused('/', NOT_DOWNLOADABLE_MESSAGE, url, request_type)
 
     # Classified before normalising, not after: normalising first rewrites a
     # watch+list URL to its playlist and destroys the `v=` that decides the type.
     detected = validate_url_type(url, request_type)
     if detected:
-        return redirect_with_flash('/', f'Wrong type selected. URL is a {detected}.')
+        return redirect_refused(
+            '/', f'This address is a {detected}, not a {request_type}.', url, request_type)
 
     url = normalize_url(url, request_type)
     message = queue_download(url, request_type)
@@ -1041,21 +1189,21 @@ def add_subscription(
     backfill_existing: str = Form('true'),
 ):
     if not validate_request_type(subscription_type):
-        return redirect_with_flash('/subscriptions', 'Invalid subscription type.')
+        return redirect_refused('/subscriptions', 'Invalid subscription type.')
 
     # Only YouTube URLs, as in /add.
     url = url.strip()
     if not youtube_domain(url):
-        return redirect_with_flash('/subscriptions', 'Not a YouTube URL.')
+        return redirect_refused('/subscriptions', NOT_YOUTUBE_MESSAGE)
     if not names_download(url):
-        return redirect_with_flash('/subscriptions', NOT_DOWNLOADABLE_MESSAGE)
+        return redirect_refused('/subscriptions', NOT_DOWNLOADABLE_MESSAGE)
 
     # Classified before normalising -- see /add.
     detected = validate_url_type(url, subscription_type)
     if detected:
-        return redirect_with_flash(
+        return redirect_refused(
             '/subscriptions',
-            f'Wrong type selected. URL is a {detected}, not a {subscription_type}.',
+            f'This address is a {detected}, not a {subscription_type}.',
         )
 
     url = normalize_url(url, subscription_type)
@@ -1103,7 +1251,7 @@ def toggle_subscription_enabled(subscription_id: int):
     with Session() as db:
         sub = db.get(Subscription, subscription_id)
         if not sub:
-            return redirect_with_flash('/subscriptions', 'Subscription not found.')
+            return redirect_refused('/subscriptions', 'Subscription not found.')
         sub.enabled = not sub.enabled
         message = f"Subscription {'enabled' if sub.enabled else 'disabled'}."
         db.commit()
@@ -1118,7 +1266,7 @@ def toggle_subscription_backfill(subscription_id: int):
     with Session() as db:
         sub = db.get(Subscription, subscription_id)
         if not sub:
-            return redirect_with_flash('/subscriptions', 'Subscription not found.')
+            return redirect_refused('/subscriptions', 'Subscription not found.')
         sub.backfill_existing = not sub.backfill_existing
         message = f"Backfill preference set to {'download all existing' if sub.backfill_existing else 'only new'}."
         db.commit()
@@ -1134,10 +1282,10 @@ def backfill_subscription_now(subscription_id: int):
     with Session() as db:
         sub = db.get(Subscription, subscription_id)
         if not sub:
-            return redirect_with_flash('/subscriptions', 'Subscription not found.')
+            return redirect_refused('/subscriptions', 'Subscription not found.')
 
         if not sub.enabled:
-            return redirect_with_flash(
+            return redirect_refused(
                 '/subscriptions',
                 'Enable the subscription first -- a disabled subscription is never checked.',
             )
@@ -1146,7 +1294,7 @@ def backfill_subscription_now(subscription_id: int):
         # worker.resolve_subscription_target), which a new subscription may not have
         # run yet.
         if sub.channel_id is None and sub.playlist_id is None:
-            return redirect_with_flash(
+            return redirect_refused(
                 '/subscriptions',
                 'Subscription has not finished its first scan yet -- try again in a minute.',
             )
@@ -1193,7 +1341,7 @@ def job_details(request: Request, job_id: int):
     # job.html and its partials dereference the job unconditionally, so a missing one has to
     # be turned away here rather than rendered as an empty page.
     if not job:
-        return redirect_with_flash('/', 'Job not found.')
+        return redirect_refused('/', 'Job not found.')
 
     # The baseline covers the children too, so a playlist page keeps repolling while only its
     # children are moving.
@@ -1262,7 +1410,7 @@ def request_job_redownload(db, job: Download) -> bool:
 
 
 # The flash for a redownload refused while the job is in progress.
-REDOWNLOAD_REFUSED_MESSAGE = 'Still in progress; Fetch Metadata is available once it has stopped.'
+REDOWNLOAD_REFUSED_MESSAGE = 'Still in progress. Its details can be refreshed once it has stopped.'
 
 
 # Flash wording for a redownload of several jobs; the "left alone" clause appears only when some
@@ -1270,10 +1418,10 @@ REDOWNLOAD_REFUSED_MESSAGE = 'Still in progress; Fetch Metadata is available onc
 def describe_redownload(requested: int, in_progress: int) -> str:
     if in_progress:
         return (
-            f'Metadata fetch requested for {requested} item(s); '
+            f'Refreshing the details of {requested} item(s). '
             f'{in_progress} still in progress were left alone.'
         )
-    return f'Metadata fetch requested for {requested} item(s).'
+    return f'Refreshing the details of {requested} item(s).'
 
 
 # POST /job/{job_id}/redownload: queues a fresh fetch for the job and its children, then back to
@@ -1283,14 +1431,14 @@ def request_redownload(job_id: int):
     with Session() as db:
         job = load_job(db, job_id)
         if not job:
-            return redirect_with_flash('/', 'Job not found.')
+            return redirect_refused('/', 'Job not found.')
 
         requested = request_job_redownload(db, job)
         db.commit()
 
     if not requested:
-        return redirect_with_flash(f'/job/{job_id}', REDOWNLOAD_REFUSED_MESSAGE)
-    return redirect_with_flash(f'/job/{job_id}', 'Metadata fetch requested.')
+        return redirect_refused(f'/job/{job_id}', REDOWNLOAD_REFUSED_MESSAGE)
+    return redirect_with_flash(f'/job/{job_id}', 'Refreshing the details.')
 
 
 # POST /job/{job_id}/delete: removes the job's files, keeping the row as 'deleted'.
@@ -1342,7 +1490,7 @@ def redownload_all():
     if not count:
         return redirect_with_flash('/history', 'No history entries to refresh.')
     entries = 'entry' if requested == 1 else 'entries'
-    message = f'Metadata fetch requested for {requested} history {entries}.'
+    message = f'Refreshing the details of {requested} history {entries}.'
     if requested < count:
         message += f' {count - requested} still in progress were left alone.'
     return redirect_with_flash('/history', message)
@@ -1411,7 +1559,8 @@ def sweep_existing():
 
         db.commit()
 
-    return redirect_with_flash('/', f'Sweep completed, {updated} items marked completed.')
+    message = f'Library checked. Finished files found for {updated} failed or cancelled video(s).'
+    return redirect_with_flash('/history', message)
 
 
 # =======================================================
@@ -1518,14 +1667,8 @@ def api_queue(since: Optional[str] = None):
 # something changed.
 @app.get('/api/queue/section')
 def api_queue_section(request: Request):
-    jobs = query_downloads(QUEUE_STATUSES, hide_stale_endings=True)
-    # A fragment, not a page: the dashboard drops it straight into #queue-content. `return_to`
-    # is passed explicitly because this request's own path is not one a bulk form may post back.
-    return templates.TemplateResponse(
-        request,
-        'partials/queue_section.html',
-        {'jobs': jobs, 'return_to': '/'},
-    )
+    # A fragment, not a page: the start page drops it straight into #queue-content.
+    return templates.TemplateResponse(request, 'partials/queue_section.html', queue_context())
 
 
 # GET /api/job/{job_id}: whether this job changed since `since`, plus the fields the job page

@@ -1,96 +1,54 @@
 {% extends "base.html" %}
 
-{# Dashboard page (GET /): the add-download form above the live queue. Requires `jobs` for the
-   queue table and `last_update`, the polling baseline below, which is an empty string when no job
-   carries a timestamp yet. No `return_to` is passed: the table partial's fallback resolves to "/"
-   here, which is where a bulk action should land anyway. #}
+{# Start page (GET /): the address field above the queue. Requires app.queue_context() for
+   partials/queue_section.html and `last_update`, the state it was rendered with, which is an empty
+   string when no job carries a timestamp yet. #}
 
-{% block title %}Dashboard{% endblock %}
+{% block title %}Downloads{% endblock %}
+{% block main_class %}{% endblock %}
+
+{# A refused address is answered at its field below, not in a banner. #}
+{% block flash %}{% if not (flash and flash.refused and flash.kind) %}{{ super() }}{% endif %}{% endblock %}
 
 {% block content %}
-<h1>YouTube Manager</h1>
+{% set refusal = flash if flash and flash.refused and flash.kind else none %}
+{# data-kinds is what app.js picks the kind of a pasted address by. The kind must still match what
+   the address is: /add refuses a mismatch rather than guessing, since a watch address with a list
+   can be read either way. #}
+<form id="add-form" class="add" action="/add" method="post" data-kinds="{{ KIND_PATTERNS | tojson | forceescape }}">
+    <h1><label for="url">Paste a YouTube address</label></h1>
+    <input id="url" class="address" type="text" name="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://www.youtube.com/…" value="{{ (flash.address or '') if flash else '' }}" required
+           {%- if refusal %} aria-invalid="true" aria-describedby="url-why" autofocus{% endif %}>
+    <button class="primary">Download</button>
+    {% if refusal %}<p id="url-why" class="why" role="alert">{{ refusal.message }}</p>{% endif %}
+    <fieldset class="choice">
+        <legend class="visually-hidden">What the address is</legend>
+        {% set picked = refusal.kind if refusal else 'video' %}
+        {% for kind, name in (('video', 'Video'), ('playlist', 'Playlist'), ('channel', 'Channel')) %}
+            <label><input type="radio" name="request_type" value="{{ kind }}"{{ ' checked' if kind == picked }}><span>{{ name }}</span></label>
+        {% endfor %}
+    </fieldset>
+</form>
 
-<section>
-    <h2>Add Download</h2>
-    <form action="/add" method="post">
-        <div class="form-row">
-            {# The selected type must match what the URL actually is; /add rejects a mismatch
-               rather than guessing, since a watch+list URL could be read either way. #}
-            <input type="text" name="url" placeholder="YouTube URL" required />
-            <select name="request_type">
-                <option value="video">Single Video</option>
-                <option value="playlist">Playlist Download</option>
-                <option value="channel">Channel Download</option>
-            </select>
-            <button type="submit">Add</button>
-        </div>
-    </form>
-</section>
-
-{# Replaced wholesale by refreshQueueSection() below, from /api/queue/section. #}
-<div id="queue-content">
+{# The lists are replaced by followQueue() from /api/queue/section. The bulk form and its bar stand
+   outside, so a refresh leaves a selection alone; tabindex lets app.js put the keyboard here when
+   the button it was on is gone. #}
+{% include "partials/bulk_form.html" %}
+<p id="queue-news" class="visually-hidden" role="status"></p>
+<div id="queue-content" tabindex="-1">
     {% include "partials/queue_section.html" %}
 </div>
-
-{% include "partials/polling_manager.html" %}
+<div class="bulk-bar" role="group" aria-label="Selected downloads">
+    <span id="bulk-count" role="status">Tick the ones you want</span>
+    {% include "partials/bulk_action_buttons.html" %}
+    <button type="button" class="quiet stop-selecting" onclick="setSelecting(false)">Stop selecting</button>
+</div>
 
 <script>
-    // Every 5s /api/queue is asked only whether anything changed; the callback below fetches and
-    // swaps the HTML when it has. Seeding the poller with this render's timestamp is what stops
-    // the first tick from swapping in a fragment identical to what is already on screen.
+    // Every 5 s /api/queue is asked only whether anything changed; the lists are fetched when it has.
     const queuePollInterval = 5000;
     // tojson emits a quoted literal that no character in the value can end.
     const queueLastUpdate = {{ last_update | default("") | tojson }};
-
-    // Swap in a freshly rendered queue section, keeping whatever rows were ticked: the refresh
-    // replaces the whole table, so a selection made while a download is running would otherwise
-    // be wiped every few seconds, mid-selection.
-    async function refreshQueueSection(data) {
-        try {
-            // Fetch the latest queue section HTML from the server.
-            const response = await fetch('/api/queue/section', { cache: 'no-store' });
-            if (!response.ok) return;
-
-            // Get the HTML content of the response.
-            const html = await response.text();
-            const container = document.getElementById('queue-content');
-            if (!container) return;
-
-            // Preserve the selection state of checkboxes before replacing the content.
-            const selected = new Set();
-            document.querySelectorAll('.row-select:checked').forEach(function (cb) {
-                selected.add(cb.value);
-            });
-
-            // Replace the queue section content with the new HTML.
-            container.innerHTML = html;
-
-            // Restore the selection state of checkboxes after the content has been replaced.
-            document.querySelectorAll('.row-select').forEach(function (cb) {
-                cb.checked = selected.has(cb.value);
-            });
-            updateBulkActionButtons();
-        } catch (error) {
-            console.warn('Queue refresh failed:', error);
-        }
-    }
-
-    // Start polling the queue endpoint for changes, and refresh the section when it does.
-    // The PollingManager class is defined in the included partial above.
-    window.addEventListener('load', () => {
-        const queuePoller = new PollingManager(
-            '/api/queue',
-            queuePollInterval,
-            refreshQueueSection
-        );
-
-        // If the server provided a last_update timestamp, use it to avoid an unnecessary refresh on first poll.
-        if (queueLastUpdate) {
-            queuePoller.setLatestTimestamp(queueLastUpdate);
-        }
-
-        // Start the polling process.
-        queuePoller.start();
-    });
+    window.addEventListener('load', () => followQueue(queueLastUpdate, queuePollInterval));
 </script>
 {% endblock %}

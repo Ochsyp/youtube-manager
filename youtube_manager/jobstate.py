@@ -8,9 +8,10 @@
 # -------------------------------------------------------
 
 import re
-from typing import Callable, Optional
+from datetime import datetime
+from typing import Callable, NamedTuple, Optional
 
-from youtube_manager.database import utcnow
+from youtube_manager.database import normalize_datetime, utcnow
 from youtube_manager.media import SEARCH_PATHS, find_existing_media, find_recorded_media
 
 # =======================================================
@@ -29,7 +30,7 @@ TERMINAL_STATUSES = ('completed', 'failed', 'cancelled', 'deleted')
 # Recorded by a subscription's first scan when backfill_existing is off: marks a video as known,
 # without queuing it, so a later scan cannot take it for new. Queued only on request: a first scan
 # with backfill_existing on ("Download existing now"), a playlist or channel download that adopts
-# the row, its URL pasted into Add, or Fetch Metadata on it or on its playlist or channel. Never
+# the row, its URL pasted into the start page, or Refresh details on it or on its playlist or channel. Never
 # set on a parent; a parent left in flight with only such children fails (settle_parent).
 SKIPPED_STATUS = 'skipped'
 
@@ -51,8 +52,8 @@ PARENT_REQUEST_TYPES = ('playlist', 'channel')
 # The error a parent left in flight fails with once every child is SKIPPED_STATUS (see
 # settle_parent): nothing was downloaded, and a redownload of the parent queues each child.
 ALL_SKIPPED_ERROR = (
-    'Every video was skipped, so nothing was downloaded; '
-    'Redownload (Fetch Metadata for All Children) fetches them'
+    'Every video was skipped, so nothing was downloaded. '
+    '"Refresh details of all videos" on this download\'s page fetches them.'
 )
 
 # Frequently used status groupings, named so call sites read as intent rather than as literals.
@@ -155,6 +156,14 @@ def format_speed_value(bytes_per_second: float) -> str:
         if bytes_per_second >= factor:
             return f'{bytes_per_second / factor:.1f}{suffix}'
     return f'{bytes_per_second:.1f}B/s'
+
+
+# A stored speed as the pages show it, "11.4 MiB/s", or None when there is no readable one.
+def display_speed(speed: Optional[str]) -> Optional[str]:
+    value = parse_speed_value(speed)
+    if value is None:
+        return None
+    return re.sub(r'(?<=\d)(?=[A-Z])', ' ', format_speed_value(value))
 
 
 # =======================================================
@@ -409,6 +418,142 @@ def format_children_summary(job) -> Optional[str]:
     if summary['deleted']:
         parts.append(f"{summary['deleted']} deleted")
     return ' · '.join(parts)
+
+
+# =======================================================
+#                   THE START PAGE'S WORDS
+# =======================================================
+# What the start page tells about a job beyond its status: the group it stands in, why it stopped
+# in plain words, and when the worker tries it again. Read-only, like the status above.
+
+# yt-dlp's error for an address it can never download, alone or after the warnings of a lookup.
+# The worker never retries such a job by itself, and next_try() promises none.
+UNSUPPORTED_URL_ERROR = re.compile(r'^ERROR: (?:\[[^\]]*\] )?Unsupported URL\b', re.MULTILINE)
+
+# What the worker puts before the error of a video it has given up on (worker.retry_failed_jobs).
+GAVE_UP_PREFIX = re.compile(r'^Gave up after \d+ automatic retries: ')
+
+# The common errors in plain words. The first match wins, so a narrower case stands before the
+# wider one that would also match it: YouTube reports a rate limit, a removal and a country block
+# all as "Video unavailable".
+FAILURE_REASONS = tuple((re.compile(pattern, re.I), words) for pattern, words in (
+    (r'rate-limited|HTTP Error 429', 'YouTube limits how much can be downloaded right now.'),
+    (r'HTTP Error 403', 'YouTube refused the download (error 403).'),
+    (r'\bprivate video|video is private', 'This video is private.'),
+    (r'not a bot', 'YouTube wants proof that no robot is asking. This often passes by itself.'),
+    (r'confirm your age', 'YouTube shows this video only after signing in.'),
+    (r'members[- ]only|join this channel', "This video is for the channel's members only."),
+    (r'(?:available|blocked).* in your country', 'This video is blocked in your country.'),
+    (r'(?:premieres|live event will begin) in', 'This video has not started yet.'),
+    (r'removed by the uploader|has been removed|account .*terminated',
+     'This video was removed from YouTube.'),
+    (r'video unavailable|video is (?:not|no longer) available',
+     'YouTube says this video is unavailable.'),
+    (r'Unsupported URL', 'This address is no video, playlist or channel.'),
+    (r'No space left on device', 'The disk is full.'),
+    (r'^No yt-dlp output for|made no progress', 'The download stood still and was stopped.'),
+))
+
+# Longest text failure_reason() returns; the whole error stays on the download's own page.
+REASON_MAX_LENGTH = 200
+
+
+# The video of `job` whose data is moving, or None: the job itself for a single video, else the
+# child that downloads.
+def running_video(job):
+    candidates = child_jobs(job) if is_parent_request(job) else [job]
+    return next((video for video in candidates if video.status == 'downloading'), None)
+
+
+# The start page's group for a job of its queue: 'running' while a video of it downloads, 'waiting'
+# while work is still to come, else 'stopped'. A cancel the worker has not acted on yet keeps the
+# job where it was.
+def queue_group(job) -> str:
+    if not is_in_progress(job):
+        return 'stopped'
+    return 'running' if running_video(job) else 'waiting'
+
+
+# The place of the running video among its parent's as (position, total), or None for a single
+# video. Skipped videos are not part of the request, so neither number counts them.
+def video_position(job) -> Optional[tuple[int, int]]:
+    video = running_video(job)
+    if video is None or video is job:
+        return None
+    videos = [child for child in child_jobs(job) if child.status != SKIPPED_STATUS]
+    videos.sort(key=lambda v: (v.playlist_index is None, v.playlist_index or 0, v.id or 0))
+    return videos.index(video) + 1, len(videos)
+
+
+# A stored error in one plain sentence. Only its ERROR lines decide when it has any, since a
+# lookup's warnings stand before them. An error in no known shape shows its own first such line
+# without yt-dlp's "[youtube] <id>:" prefix.
+def failure_reason(error: Optional[str]) -> str:
+    text = GAVE_UP_PREFIX.sub('', (error or '').strip())
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return 'No reason was recorded.'
+    lines = [line for line in lines if line.startswith('ERROR:')] or lines
+
+    for pattern, words in FAILURE_REASONS:
+        if any(pattern.search(line) for line in lines):
+            return words
+
+    reason = re.sub(r'^ERROR:\s*(?:\[[^\]]*\]\s*(?:[\w-]+:\s+)?)?', '', lines[0]) or lines[0]
+    if len(reason) > REASON_MAX_LENGTH:
+        reason = reason[:REASON_MAX_LENGTH - 1].rstrip() + '…'
+    return reason
+
+
+# Why a failed job stopped. A playlist or channel says how many of its videos failed, names a
+# single one, and adds the reason when they share it.
+def stopped_reason(job) -> str:
+    videos = [child for child in child_jobs(job) if child.status != SKIPPED_STATUS]
+    failed = [video for video in videos if video.status == 'failed']
+    if not failed:
+        return failure_reason(job.error)
+
+    text = f'{len(failed)} of {len(videos)} videos failed'
+    if len(failed) == 1 and failed[0].title:
+        text += f', “{failed[0].title}”'
+    reasons = {failure_reason(video.error) for video in failed}
+    if len(reasons) > 1:
+        return f'{text}, for different reasons.'
+    return f'{text}. {reasons.pop()}'
+
+
+# The worker's next automatic retry: the earliest time (None: at one of its next passes, which run
+# every few minutes) and which of the MAX_AUTO_RETRIES it is (None when more than one video waits).
+class NextTry(NamedTuple):
+    at: Optional[datetime]
+    number: Optional[int]
+
+
+# When worker.retry_failed_jobs tries this top-level job again by itself, or None when it does not.
+def next_try(job, now: Optional[datetime] = None) -> Optional[NextTry]:
+    now = now or utcnow()
+    if job.cancel_requested or job.status == 'cancelled':
+        return None
+
+    # Only a playlist or channel is asked for children: on one of its videos they are not loaded.
+    children = child_jobs(job) if is_parent_request(job) else []
+    if children:
+        tries = [found for found in (next_try(child, now) for child in children) if found]
+        if len(tries) < 2:
+            return tries[0] if tries else None
+        times = [found.at for found in tries]
+        return NextTry(None if None in times else min(times), None)
+
+    if job.status != 'failed' or UNSUPPORTED_URL_ERROR.search(job.error or ''):
+        return None
+    # A playlist or channel that found no videos has no count: each pass tries it again.
+    if is_parent_request(job):
+        return NextTry(None, None)
+    attempts = job.auto_retry_attempts or 0
+    if attempts >= MAX_AUTO_RETRIES:
+        return None
+    due = normalize_datetime(job.next_auto_retry_at)
+    return NextTry(due if due and due > now else None, attempts + 1)
 
 
 # =======================================================

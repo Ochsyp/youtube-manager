@@ -677,7 +677,7 @@ def ensure_video_thumbnail(job: Download, dest_thumb: Path, info: dict) -> None:
 
 
 # Write tvshow.nfo and a poster for a playlist's show folder. Both are skipped if already present,
-# so a routine scan never overwrites manually edited artwork; force comes from "Fetch Metadata".
+# so a routine scan never overwrites manually edited artwork; force comes from "Refresh details".
 def ensure_show_metadata(show_dir: Path, playlist: Playlist, first_video_path: Path, force: bool = False) -> None:
     show_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1287,7 +1287,7 @@ def organize_job(db, job: Download, force_nfo: bool = False) -> bool:
 # What the worker calls: one job on demand, or the periodic sweep and the repairs that go with it.
 
 # Re-run organizing for one job, rewriting its NFO even though the video is already in place.
-# Backs "Fetch Metadata": the user asked for this one job, so the scan's caution about healthy
+# Backs "Refresh details": the user asked for this one job, so the scan's caution about healthy
 # NFOs doesn't apply. Returns False, touching nothing, while library_ready() refuses.
 def organize_single_job(job_id: int, tick: Callable[[], bool]) -> bool:
     if not library_ready():
@@ -1334,8 +1334,8 @@ def notify_jellyfin(tick: Callable[[], bool]) -> None:
 
 # Send one library refresh and return Jellyfin's answer. The Authorization header is the one form
 # every Jellyfin release reads. requests replaces it when JELLYFIN_URL holds a proxy's user name and
-# password; X-Emby-Token, which Jellyfin before 12 reads, still carries the token then. A redirect is not followed, so the
-# token never reaches a host that JELLYFIN_URL does not name.
+# password; X-Emby-Token, which Jellyfin before 12 reads, still carries the token then. A redirect
+# is not followed, so the token never reaches a host that JELLYFIN_URL does not name.
 def post_jellyfin_refresh(url: str, token: str) -> requests.Response:
     return requests.post(
         f"{url.rstrip('/')}/Library/Refresh",

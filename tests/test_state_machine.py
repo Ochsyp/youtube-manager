@@ -354,7 +354,7 @@ def test_sweep_parent_uses_shared_rule(client, db, make_job, library):
     assert statuses(db, failing, on_disk, recovered) == ['failed', 'completed', 'completed']
 
 
-# Fetch Metadata is refused while a job is in progress, a video downloading or a playlist with a
+# Refresh details is refused while a job is in progress, a video downloading or a playlist with a
 # child in flight, and a flash says so; the bulk action resets the rest of a selection. Neither the
 # job page nor the dashboard's bulk button offers it on a job in progress.
 def test_redownload_refused_while_active(client, db, make_job, library):
@@ -436,7 +436,7 @@ def test_update_job_still_moves_updated_at(db, make_job):
 
 
 # A parent left in flight with nothing but skipped children, adopted unchanged, fails with the
-# way to fetch them instead of staying in 'expanding' for good, and Fetch Metadata on it then
+# way to fetch them instead of staying in 'expanding' for good, and Refresh details on it then
 # queues every child. A parent already settled keeps its status.
 def test_all_skipped_children_settle_parent_failed(client, db, make_job):
     stuck = playlist_parent(make_job, 'expanding')
@@ -449,7 +449,7 @@ def test_all_skipped_children_settle_parent_failed(client, db, make_job):
 
     row = stored(db, stuck.id)
     assert (row.status, row.completed_at is not None) == ('failed', True)
-    assert 'skipped' in row.error and 'Redownload' in row.error
+    assert 'skipped' in row.error and 'Refresh details' in row.error
 
     client.post(f'/job/{stuck.id}/redownload')
 
@@ -479,7 +479,7 @@ def test_retry_clears_pending_parent_cancel(client, db, make_job, library):
 
 
 # Insert a completed playlist with one video that has a recorded file and one that failed, send it
-# to Fetch Metadata, and return the playlist and both videos.
+# to Refresh details, and return the playlist and both videos.
 def refreshed_playlist(client, make_job) -> tuple[Download, Download, Download]:
     parent = playlist_parent(make_job, 'completed')
     on_disk = video(make_job, V1, parent_id=parent.id, status='completed',
@@ -500,7 +500,7 @@ def click_during_lookup(monkeypatch: pytest.MonkeyPatch, client, path: str) -> N
     monkeypatch.setattr(worker, 'apply_metadata', lambda job, metadata: None)
 
 
-# Cancelling a playlist while the worker refreshes its metadata for Fetch Metadata stands: the
+# Cancelling a playlist while the worker refreshes its metadata for Refresh details stands: the
 # refresh leaves the rows as the cancel left them, the video it had sent for a refresh is cancelled
 # when the worker takes it up, and the playlist settles as cancelled.
 def test_cancel_during_parent_refresh_stands(monkeypatch, client, db, make_job):
@@ -690,7 +690,7 @@ def test_adoption_requeues_one_inert_row_per_video(db, make_job):
 
 
 # A playlist that failed because every video was skipped offers no Retry, which would reset
-# nothing; its error points at Fetch Metadata instead.
+# nothing; its error points at Refresh details instead.
 def test_all_skipped_parent_offers_no_retry(client, db, make_job):
     parent = playlist_parent(make_job, 'expanding')
     video(make_job, V1, parent_id=parent.id, status=SKIPPED_STATUS)
@@ -782,7 +782,7 @@ def test_bulk_delete_of_child_settles_parent(client, db, make_job, library):
     assert statuses(db, failed, parent) == ['deleted', 'completed']
 
 
-# Fetch Metadata on a playlist leaves alone a video the worker takes up between the request
+# Refresh details on a playlist leaves alone a video the worker takes up between the request
 # reading it and resetting it, and resets the rest; Refresh all likewise leaves such an entry
 # alone and says so.
 def test_redownload_leaves_rows_the_worker_took_up(client, empty_db, db, make_job):
@@ -802,7 +802,7 @@ def test_redownload_leaves_rows_the_worker_took_up(client, empty_db, db, make_jo
     page = with_worker_taking_up(empty_db, first.id, lambda: client.post('/history/redownload-all'))
 
     assert statuses(db, first, second) == ['metadata', 'redownload']
-    assert 'Metadata fetch requested for 1 history entry. 1 still in progress' in page.text
+    assert 'Refreshing the details of 1 history entry. 1 still in progress' in page.text
 
 
 # Cancelling a playlist stored as failed while some of its videos run again on their own cancels
