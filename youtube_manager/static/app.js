@@ -160,15 +160,22 @@ function showConnection(lost, since) {
         : '';
 }
 
+// Ends a request that hangs, so the next poll can run. Without it in an old browser, such as
+// Safari 15, a request just has no limit.
+function timeLimit(ms) {
+    return AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined;
+}
+
 // Asks `endpoint`?since=<latest> every `interval` ms whether something changed, and calls onUpdate
 // with the answer when it did, or every time with alwaysUpdate. onUpdate returns false when it
-// could not show the change, which is then asked for again.
+// could not show the change, which is then asked for again. `limit` is how long one answer may take.
 class PollingManager {
-    constructor(endpoint, interval, onUpdate, alwaysUpdate = false) {
+    constructor(endpoint, interval, onUpdate, alwaysUpdate = false, limit = 10000) {
         this.endpoint = endpoint;
         this.interval = interval;
         this.onUpdate = onUpdate;
         this.alwaysUpdate = alwaysUpdate;
+        this.limit = limit;
         this.latestTimestamp = null;
         this.timer = null;
         this.asking = false;
@@ -210,7 +217,7 @@ class PollingManager {
         const url = new URL(this.endpoint, window.location.origin);
         if (this.latestTimestamp) url.searchParams.set('since', this.latestTimestamp);
 
-        const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+        const response = await fetch(url, { cache: 'no-store', signal: timeLimit(this.limit) });
         if (response.status === 404) return true;
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
@@ -273,7 +280,7 @@ function followQueue(latest, interval) {
     const container = document.getElementById('queue-content');
     const poller = new PollingManager('/api/queue', interval, async () => {
         const response = await fetch(
-            '/api/queue/section', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+            '/api/queue/section', { cache: 'no-store', signal: timeLimit(10000) });
         if (!response.ok) return false;
         swapQueue(container, await response.text());
         return true;

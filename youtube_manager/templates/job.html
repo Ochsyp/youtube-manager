@@ -31,7 +31,8 @@
             // box's scroll, which would yank the page away from whatever the user was reading.
             const scrollPosition = LogDisplay.captureScrollPosition();
 
-            const response = await fetch(`/api/job/${jobId}/section`, { cache: 'no-store' });
+            const response = await fetch(
+                `/api/job/${jobId}/section`, { cache: 'no-store', signal: timeLimit(10000) });
             if (!response.ok) return false;
 
             // The response is HTML, not JSON, so we can't use response.json() here.
@@ -39,8 +40,12 @@
             const container = document.getElementById('job-content');
             if (!container) return;
 
-            // Swap in the new content. This will remove the old log element, so we have to rebind its scroll listener.
+            // The swap also replaces the boxes a wide table scrolls in, which go back to where
+            // the reader had them.
+            const boxes = () => [...container.querySelectorAll('.scroll')];
+            const scrolled = boxes().map((box) => box.scrollLeft);
             container.innerHTML = html;
+            boxes().forEach((box, index) => { box.scrollLeft = scrolled[index] || 0; });
 
             showLocalTimes(container);
 
@@ -66,7 +71,7 @@
     window.addEventListener('load', () => {
         LogDisplay.initialize(logState);
 
-        // PollingManager and showLocalTimes are defined in static/app.js.
+        // PollingManager and showLocalTimes are defined in static/app.js, like timeLimit.
         const jobPoller = new PollingManager(
             `/api/job/${jobId}`,
             jobPollInterval,

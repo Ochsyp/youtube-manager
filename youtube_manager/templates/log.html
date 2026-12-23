@@ -90,7 +90,9 @@
                 `/api/job/${jobId}/log`,
                 logPollInterval,
                 refreshLogContent,
-                true
+                true,
+                // Each answer carries the whole log, which takes a while over a slow line.
+                60000
             );
 
             // If the server provided a last update timestamp, use it to avoid unnecessary refreshes.

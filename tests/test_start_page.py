@@ -8,7 +8,7 @@
 
 import html
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -333,6 +333,37 @@ def test_just_finished(client, db, make_job):
 
     assert re.findall(r'A playlist|Done \d|Yesterday morning|One of its videos', text) == [
         'A playlist', 'Done 1', 'Done 2', 'Done 3', 'Done 4']
+
+
+# A refresh replaces the lists, and app.js finds the control the keyboard was on by its id again.
+def test_every_control_of_the_lists_has_its_own_id(client, make_job):
+    empty = client.get('/api/queue/section').text
+    parent = make_job(url='https://www.youtube.com/playlist?list=PLexample', title='Hand tools',
+                      request_type='playlist', status='downloading')
+    make_job(parent_id=parent.id, status='downloading', title='First')
+    make_job(parent_id=parent.id, status='failed', title='Second', error=FORBIDDEN)
+    for status in ('queued', 'failed', 'cancelled'):
+        make_job(status=status, title=status)
+    make_job(status='completed', title='Done', completed_at=utcnow())
+
+    for page in (empty, client.get('/api/queue/section').text):
+        controls = re.findall(r'<(?:a|button|input|summary)\b[^>]*>', page)
+        ids = [found and found[1] for found in (re.search(r'\bid="([^"]+)"', c) for c in controls)]
+        assert controls and all(ids), [c for c, name in zip(controls, ids) if not name]
+        assert len(set(ids)) == len(ids)
+
+
+# A cancelled refresh of an old download says when it was cancelled, not when the video finished.
+def test_cancelled_row_shows_the_time_of_the_cancel(client, make_job):
+    make_job(status='cancelled', title='Refreshed', completed_at=utcnow() - timedelta(days=90))
+    shown = re.search(r'Cancelled <time datetime="([^"]+)"', client.get('/').text)[1]
+    assert utcnow() - datetime.fromisoformat(shown) < timedelta(minutes=1)
+
+
+# The retry pass runs between downloads, so a failure that is due promises no time.
+def test_due_failure_is_tried_again_soon(client, make_job):
+    make_job(status='failed', title='Due', error=FORBIDDEN)
+    assert 'Tries again soon, try 1 of 8' in visible(client.get('/').text)
 
 
 # Titles and channel names come from YouTube, so none may end the markup it stands in.

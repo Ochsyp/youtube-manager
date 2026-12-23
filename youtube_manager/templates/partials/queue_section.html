@@ -33,7 +33,7 @@
         <div class="what">
             <h2><a id="job-{{ job.id }}-open" href="/job/{{ video.id }}">{{ actions.job_name(video) }}</a></h2>
             {% if place %}
-                <p>Video {{ place[0] }} of {{ place[1] }} in <a href="/job/{{ job.id }}">{{ actions.job_name(job) }}</a>
+                <p>Video {{ place[0] }} of {{ place[1] }} in <a id="job-{{ job.id }}-list" href="/job/{{ job.id }}">{{ actions.job_name(job) }}</a>
                     {%- if job.channel and job.channel.name and job.channel.name != job.title %}, {{ job.channel.name }}{% endif %}</p>
             {% elif job.channel and job.channel.name %}
                 <p>{{ job.channel.name }}</p>
@@ -114,11 +114,11 @@
                     <div class="text">
                         <a id="job-{{ job.id }}-open" href="/job/{{ job.id }}">{{ actions.job_name(job) }}</a>
                         {% if compute_effective_status(job) == 'cancelled' %}
-                            <p>{{ origin(job) }}Cancelled {{ actions.moment(job.completed_at or job.updated_at) }}</p>
+                            <p>{{ origin(job) }}Cancelled {{ actions.moment(job.updated_at) }}</p>
                         {% else %}
                             <p class="why">{{ stopped_reason(job) }}</p>
                             {% if again %}
-                                <p>Tries again {% if again.at %}after {{ actions.moment(again.at) }}{% else %}within minutes{% endif %}
+                                <p>Tries again {% if again.at %}after {{ actions.moment(again.at) }}{% else %}soon{% endif %}
                                     {%- if again.number %}, try&nbsp;{{ again.number }}&nbsp;of&nbsp;{{ MAX_AUTO_RETRIES }}{% endif %}</p>
                             {% else %}
                                 <p>It is not tried again by itself.</p>
@@ -140,7 +140,7 @@
 {% if not running and not waiting and not stopped %}
     <section class="group empty">
         <h2>Nothing is downloading</h2>
-        <p>Paste an address above, or <a href="/subscriptions">subscribe to a channel</a> and its new videos arrive by themselves.</p>
+        <p>Paste an address above, or <a id="to-subscriptions" href="/subscriptions">subscribe to a channel</a> and its new videos arrive by themselves.</p>
     </section>
 {% endif %}
 
@@ -148,7 +148,7 @@
     <section class="group">
         <div class="group-head">
             <h2>Recently finished</h2>
-            <a href="/history">All in History</a>
+            <a id="to-history" href="/history">All in History</a>
         </div>
         <ul class="rows">
             {% for job in finished %}

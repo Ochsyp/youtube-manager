@@ -522,8 +522,8 @@ def stopped_reason(job) -> str:
     return f'{text}. {reasons.pop()}'
 
 
-# The worker's next automatic retry: the earliest time (None: at one of its next passes, which run
-# every few minutes) and which of the MAX_AUTO_RETRIES it is (None when more than one video waits).
+# The worker's next automatic retry: the earliest time (None: at its next pass, which waits for a
+# running download to end) and which of the MAX_AUTO_RETRIES it is (None when more than one video waits).
 class NextTry(NamedTuple):
     at: Optional[datetime]
     number: Optional[int]
