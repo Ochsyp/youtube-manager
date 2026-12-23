@@ -1433,12 +1433,14 @@ def request_redownload(job_id: int):
         if not job:
             return redirect_refused('/', 'Job not found.')
 
+        # The stored id, so nothing from the request ends up in the redirect.
+        page = f'/job/{job.id}'
         requested = request_job_redownload(db, job)
         db.commit()
 
     if not requested:
-        return redirect_refused(f'/job/{job_id}', REDOWNLOAD_REFUSED_MESSAGE)
-    return redirect_with_flash(f'/job/{job_id}', 'Refreshing the details.')
+        return redirect_refused(page, REDOWNLOAD_REFUSED_MESSAGE)
+    return redirect_with_flash(page, 'Refreshing the details.')
 
 
 # POST /job/{job_id}/delete: removes the job's files, keeping the row as 'deleted'.
