@@ -69,13 +69,16 @@ from youtube_manager.jobstate import (
     is_in_progress,
     is_retriable,
     next_try,
+    original_message,
     ordered_videos,
     parse_progress_value,
     queue_group,
+    refresh_problem,
     reset_job_for_retry,
     restart_auto_retry,
     running_video,
     settle_parent,
+    stopped_by_limit,
     stopped_reason,
     summarize_children,
     video_position,
@@ -649,8 +652,11 @@ templates.env.globals['is_in_progress'] = is_in_progress
 templates.env.globals['is_retriable'] = is_retriable
 templates.env.globals['next_try'] = next_try
 templates.env.globals['ordered_videos'] = ordered_videos
+templates.env.globals['original_message'] = original_message
 templates.env.globals['parse_progress_value'] = parse_progress_value
+templates.env.globals['refresh_problem'] = refresh_problem
 templates.env.globals['running_video'] = running_video
+templates.env.globals['stopped_by_limit'] = stopped_by_limit
 templates.env.globals['stopped_reason'] = stopped_reason
 templates.env.globals['summarize_children'] = summarize_children
 templates.env.globals['video_position'] = video_position

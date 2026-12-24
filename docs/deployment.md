@@ -124,8 +124,13 @@ yt-dlp takes its proxy from `HTTP_PROXY` and `HTTPS_PROXY`. It reaches the hosts
 ## Retries and stops
 
 **Retries.** A failed download is retried automatically. The wait starts at 5 minutes and doubles
-up to 6 hours. It survives a restart, and the retries stop after 8 (about 17 hours). An address
-that yt-dlp does not support is not retried.
+up to 6 hours. It survives a restart, and the retries stop after 8 (about 17 hours). When YouTube
+limits the connection (its bot check or rate limit), the wait starts at 1 hour instead, and the 8
+retries take about 37 hours. An address that yt-dlp does not support is not retried.
+
+**Refreshing the details.** A finished video stays finished when "Refresh details" fails or is
+cancelled, as long as its file is there. The page says why it failed, and it is not repeated by
+itself. After a bot check or rate limit, the other refreshes that wait stop too.
 
 **Silent servers.** YouTube names two servers for most videos. When the first does not answer two
 tries in a row, the download goes to the other one and keeps what it already has.

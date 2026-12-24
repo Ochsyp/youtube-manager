@@ -64,7 +64,7 @@
                             <p>{{ actions.origin(job) }}Cancelled {{ actions.moment(job.updated_at) }}</p>
                         {% else %}
                             <p class="why">{{ stopped_reason(job) }}</p>
-                            <p>{{ actions.next_try_words(again) }}</p>
+                            <p>{{ actions.next_try_words(job, again) }}</p>
                         {% endif %}
                     </div>
                     <div class="actions">

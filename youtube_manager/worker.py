@@ -45,6 +45,7 @@ from youtube_manager.database import (
 from youtube_manager.jobstate import (
     ACTIVE_STATUS_SET,
     CHECK_PROBLEM_OTHER,
+    LIBRARY_OUT_OF_REACH_ERROR,
     MAX_AUTO_RETRIES,
     PARENT_REQUEST_TYPES,
     RESET_PROGRESS_ON_STATUSES,
@@ -60,7 +61,9 @@ from youtube_manager.jobstate import (
     compute_parent_progress,
     compute_parent_speed,
     is_in_progress,
+    is_limited,
     is_parent_request,
+    refresh_failed_error,
     reset_job_for_retry,
     resolve_parent_status,
     settle_parent,
@@ -72,6 +75,7 @@ from youtube_manager.media import (
     YOUTUBE_ID_PATTERN,
     extract_youtube_id,
     find_existing_media,
+    find_recorded_media,
     is_media_file,
     normalize_youtube_id,
 )
@@ -115,6 +119,10 @@ ORGANIZER_INTERVAL_SECONDS = 300
 # How soon a failed job is first retried, so a transient network failure clears itself without
 # the user having to notice and click Retry.
 RETRY_INTERVAL_SECONDS = ORGANIZER_INTERVAL_SECONDS
+
+# How soon a job is first retried when YouTube limited this connection: a try within minutes would
+# only prolong the limit.
+LIMIT_RETRY_SECONDS = 3600
 
 # Ceiling on the doubling delay between auto-retries of the same job.
 RETRY_BACKOFF_MAX_SECONDS = 6 * 3600
@@ -264,6 +272,8 @@ _refused_write_job_ids: set[int] = set()
 
 # Set columns on one job row in its own session and commit; a 'deleted' row is refused (WARN once
 # per job per run) and a missing row is a no-op; then the parent is settled or re-aggregated.
+# A job that fails because YouTube limits this connection gets its longer wait here, whichever step
+# it failed in; after its last try, the time set at that try stands.
 # Only retry and redownload clear organized_at, so a progress tick never re-files a video.
 def update_job(job_id: int, **values) -> None:
     if values.get('status') in RESET_PROGRESS_ON_STATUSES:
@@ -271,9 +281,20 @@ def update_job(job_id: int, **values) -> None:
         values.setdefault('speed', None)
 
     with Session() as db:
-        row = db.query(Download.parent_id).filter(Download.id == job_id).first()
+        row = (
+            db.query(Download.parent_id, Download.error, Download.auto_retry_attempts)
+            .filter(Download.id == job_id)
+            .first()
+        )
         if row is None:
             return
+
+        attempts = row.auto_retry_attempts or 0
+        if (
+            values.get('status') == 'failed' and attempts < MAX_AUTO_RETRIES
+            and is_limited(values.get('error', row.error))
+        ):
+            values['next_auto_retry_at'] = utcnow() + auto_retry_delay(attempts, limited=True)
 
         # Conditional rather than read-then-set, so a delete the app commits meanwhile is never
         # overwritten. updated_at still moves, through its onupdate.
@@ -353,7 +374,7 @@ def process_job(job: Download) -> None:
     log(f'process_job: picked up job {job.id} ({job.request_type}, status={job.status})')
 
     if job.cancel_requested:
-        update_job(job.id, status='cancelled', error='Cancelled by user')
+        end_cancelled_job(job)
         return
 
     # A video with its file on disk, or a queued one whose recorded file is in the library, is
@@ -364,17 +385,14 @@ def process_job(job: Download) -> None:
             append_log(job.id, 'Worker performing redownload/rename...')
             handled = redownload_or_rename(job)
             if not handled:
-                # No error= here: discover_metadata has already stored yt-dlp's own reason, and
-                # a generic message would overwrite it.
-                update_job(job.id, status='failed')
+                end_failed_refresh(job)
             return
         if job.request_type in PARENT_REQUEST_TYPES:
             log(f'Job {job.id}: performing worker-side parent metadata refresh')
             append_log(job.id, 'Worker performing parent metadata refresh...')
             success = redownload_or_rename(job)
-            if success:
-                return
-            update_job(job.id, status='failed', error='Parent metadata refresh failed')
+            if not success:
+                end_failed_refresh(job)
             return
 
     # A parent that already has children was expanded before; its children are picked up
@@ -393,6 +411,111 @@ def process_job(job: Download) -> None:
         return
 
     download_video(job)
+
+
+# Finish a video whose file is on disk although its refresh ended early, and return True; False, and
+# nothing changed, when the file is not there. `error` is why the refresh failed, or None when a
+# person stopped it. organized_at stays as it is: the organizer's next pass files what is not filed.
+def keep_video_finished(
+    job: Download, error: Optional[str], moment: Optional[datetime] = None,
+) -> bool:
+    recorded = find_recorded_media(job)
+    found = recorded or find_existing_media(job)
+    if not found:
+        return False
+
+    values = {} if recorded else {'filename': str(found)}
+    update_job(
+        job.id,
+        status='completed',
+        completed_at=job.completed_at or utcnow(),
+        progress='100%',
+        speed=None,
+        cancel_requested=False,
+        error=refresh_failed_error(error, moment or utcnow()) if error else None,
+        **values,
+    )
+    return True
+
+
+# End the refresh of a playlist or channel itself: from here its status follows its videos, which
+# `error`, why its own lookup failed, does not change. A pending cancel stays until they stopped.
+def end_parent_refresh(parent_id: int, error: Optional[str]) -> None:
+    with Session() as db:
+        parent = db.get(Download, parent_id)
+        if parent is None or parent.status not in ACTIVE_STATUS_SET:
+            return
+        parent.status = 'queued'
+        parent.error = refresh_failed_error(error, utcnow()) if error else None
+        settle_parent(parent)
+        db.commit()
+    compute_and_persist_parent_progress(parent_id)
+
+
+# Stop a job with a cancel pending before any work on it. The refresh of a finished video, or of a
+# playlist or channel with its videos, was all there was to cancel: what is finished stays so.
+def end_cancelled_job(job: Download) -> None:
+    if job.status == 'redownload':
+        if job.request_type == 'video' and keep_video_finished(job, None):
+            append_log(job.id, 'Refresh cancelled by user; the file is still there')
+            return
+        if job.request_type in PARENT_REQUEST_TYPES and has_children(job.id):
+            end_parent_refresh(job.id, None)
+            return
+    update_job(job.id, status='cancelled', error='Cancelled by user')
+
+
+# End a refresh that did not work out. A video stays finished while its file is there and fails
+# without it; a playlist or channel follows its videos. The reason is the one stored on the row,
+# where discover_metadata() put it.
+def end_failed_refresh(job: Download) -> None:
+    with Session() as db:
+        stored = db.get(Download, job.id)
+        if stored is None:
+            return
+        cancelled = stored.cancel_requested
+        error = stored.error or 'No reason was recorded.'
+
+    if job.request_type in PARENT_REQUEST_TYPES and has_children(job.id):
+        end_parent_refresh(job.id, None if cancelled else error)
+    elif job.request_type != 'video' or not keep_video_finished(job, None if cancelled else error):
+        update_job(job.id, status='failed', error=error)
+
+    if is_limited(error):
+        stop_waiting_refreshes(error)
+
+
+# End every other refresh that waits, for the same `error`: YouTube limits this connection, so each
+# would be refused too and prolong the limit. A video without its file keeps its place in the queue,
+# as a download does.
+def stop_waiting_refreshes(error: str) -> None:
+    with Session() as db:
+        waiting = (
+            db.query(Download)
+            .filter(Download.status == 'redownload', Download.cancel_requested.is_(False))
+            .order_by(Download.id)
+            .all()
+        )
+    stopped = 0
+    for job in waiting:
+        checkpoint()
+        if job.request_type == 'video':
+            ended = keep_video_finished(job, error)
+        else:
+            ended = has_children(job.id)
+            if ended:
+                end_parent_refresh(job.id, error)
+        if ended:
+            append_log(job.id, 'Refresh stopped: YouTube limits this connection')
+            stopped += 1
+    if stopped:
+        log(f'YouTube limits this connection: {stopped} waiting refresh(es) stopped')
+
+
+# Whether a playlist or channel was expanded, so that its videos have rows of their own.
+def has_children(job_id: int) -> bool:
+    with Session() as db:
+        return db.query(Download.id).filter(Download.parent_id == job_id).first() is not None
 
 
 # Oldest job in any status the worker can act on, or None. A created_at tie goes to the lower id,
@@ -1140,10 +1263,9 @@ def redownload_or_rename(job: Download) -> bool:
     append_log(job.id, 'Redownload/rename requested...')
 
     # A parent refreshes its own metadata first, then pushes the work down to its children. It
-    # never downloads anything itself. Unlike the video path below, a failure here is fatal to the
-    # call: without fresh metadata there is nothing to propagate.
+    # never downloads anything itself. A lookup that fails here leaves the videos alone.
     if job.request_type in PARENT_REQUEST_TYPES:
-        metadata = discover_metadata(job)
+        metadata = discover_metadata(job, fail_on_error=False)
 
         if not metadata:
             append_log(job.id, 'Redownload/rename failed for parent job.')
@@ -1294,7 +1416,7 @@ def redownload_or_rename(job: Download) -> bool:
     # finds the file again.
     if has_library_file(job) and not organizer_library_ready():
         append_log(job.id, 'Library unavailable; not downloading its recorded file again')
-        update_job(job.id, error='Library unavailable: the recorded file is out of reach')
+        update_job(job.id, error=LIBRARY_OUT_OF_REACH_ERROR)
         return False
 
     # No existing file was found or it could not be renamed; download it normally.
@@ -1571,8 +1693,8 @@ def expand_playlist(job: Download) -> None:
         if already_has_children:
             resume_from_existing_children(job.id, 'metadata refresh failed')
             return
+        # discover_metadata() has failed the job with yt-dlp's own reason.
         warn(f'Failed to discover playlist/channel metadata for job {job.id}')
-        update_job(job.id, status='failed', error='Failed to discover playlist/channel')
         return
 
     apply_metadata(job, metadata)
@@ -1971,9 +2093,33 @@ def create_download_jobs_for_subscription(
 # =======================================================
 
 # The wait after a video's retry number `attempts` + 1: 5 minutes, doubling each time, at most
-# RETRY_BACKOFF_MAX_SECONDS.
-def auto_retry_delay(attempts: int) -> timedelta:
-    return timedelta(seconds=min(RETRY_INTERVAL_SECONDS * 2 ** attempts, RETRY_BACKOFF_MAX_SECONDS))
+# RETRY_BACKOFF_MAX_SECONDS. While YouTube limits this connection (`limited`) it starts at an hour,
+# and update_job() counts it from the failure, before that retry.
+def auto_retry_delay(attempts: int, limited: bool = False) -> timedelta:
+    first = LIMIT_RETRY_SECONDS if limited else RETRY_INTERVAL_SECONDS
+    return timedelta(seconds=min(first * 2 ** attempts, RETRY_BACKOFF_MAX_SECONDS))
+
+
+# Finish every failed video whose recorded file is on disk, without asking YouTube: only a refresh
+# can have failed on it, as releases before 1.5.0 stored it. One stat per video, so a file that has
+# moved is left to the retry, which looks for it.
+def restore_finished_videos() -> None:
+    with Session() as db:
+        failed = (
+            db.query(Download)
+            .filter(
+                Download.status == 'failed',
+                Download.request_type == 'video',
+                Download.filename.isnot(None),
+            )
+            .all()
+        )
+    for job in failed:
+        # Its lookup worked, so the retry has only to finish it now that the disk is back.
+        if job.error == LIBRARY_OUT_OF_REACH_ERROR or not find_recorded_media(job):
+            continue
+        keep_video_finished(job, job.error or 'No reason was recorded.', job.updated_at)
+        log(f'Job {job.id}: its file is there, so it is finished again')
 
 
 # Retry failed videos with doubling waits; a cancel, pending or done, on a video or its top row is
@@ -1982,6 +2128,8 @@ def auto_retry_delay(attempts: int) -> timedelta:
 # A video that stopped without failing gets its count back. Rows are written only when they
 # change, since every write moves updated_at and refreshes open dashboards.
 def retry_failed_jobs() -> None:
+    restore_finished_videos()
+
     now = utcnow()
     given_up: list[Download] = []
 
@@ -2032,7 +2180,8 @@ def retry_failed_jobs() -> None:
             # No retry can help an address yt-dlp does not support. The Retry button still works.
             if target.status == 'failed' and UNSUPPORTED_URL_ERROR.search(target.error or ''):
                 return False
-            if is_parent_request(target):
+            # A playlist or channel is counted only where YouTube limited its lookup.
+            if is_parent_request(target) and (child_jobs(target) or not is_limited(target.error)):
                 return reset_job_for_retry(target, frozenset({'failed'}))
             if target.status != 'failed':
                 return False
@@ -3088,6 +3237,9 @@ def run_job_guarded(job: Download) -> None:
     except Exception as exc:
         log_error(f'Job {job.id}: processing failed', exc)
         try:
+            if job.status == 'redownload' and job.request_type == 'video':
+                if keep_video_finished(job, str(exc) or type(exc).__name__):
+                    return
             # Failing it moves the row out of WORKER_PICKUP_STATUSES; left pickable, the loop
             # would hand it straight back.
             update_job(job.id, status='failed', error=str(exc))

@@ -29,10 +29,16 @@
 {%- endmacro %}
 
 {# When a job that failed is tried again; `again` is jobstate.next_try() of it. #}
-{% macro next_try_words(again) -%}
+{% macro next_try_words(job, again) -%}
     {% if again %}Tries again {% if again.at %}after {{ moment(again.at) }}{% else %}soon{% endif %}
         {%- if again.number %}, try&nbsp;{{ again.number }}&nbsp;of&nbsp;{{ MAX_AUTO_RETRIES }}{% endif %}
-    {%- else %}It is not tried again by itself.{% endif %}
+    {%- else %}It is not tried again by itself.{% if stopped_by_limit(job) %} Try again in a few hours.{% endif %}{% endif %}
+{%- endmacro %}
+
+{# On a finished job, that its last refresh failed. The file is there, so this is no alarm. #}
+{% macro refresh_failed(job) -%}
+    {% set problem = refresh_problem(job) %}
+    {% if problem %}<p>{{ problem.what }} could not be refreshed ({{ moment(problem.at) }}). {{ problem.why }}</p>{% endif %}
 {%- endmacro %}
 
 {# The row's checkbox for the bulk actions, which belong to #bulk-form. The data-* attributes say
