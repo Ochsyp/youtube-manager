@@ -59,6 +59,9 @@ flowchart LR
 `/downloads` and `/media` may sit on different disks. To file a download, the worker copies it to a
 hidden temporary file, syncs that file, then renames it into place.
 
+The start page shows the free space of both, and warns below 20 GB. It leaves out a disk that does
+not answer. With a library disk that is not mounted, it can show the disk underneath instead.
+
 ## Reverse proxy
 
 Serve the UI through any reverse proxy:

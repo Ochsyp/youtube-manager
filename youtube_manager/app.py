@@ -45,6 +45,7 @@ from youtube_manager.database import (
 
 # Job-state vocabulary and progress/speed aggregation, shared with the worker so
 # both processes describe a job the same way.
+from youtube_manager.diskspace import free_space
 from youtube_manager.jobstate import (
     ACTIVE_STATUSES,
     ACTIVE_STATUS_SET,
@@ -1027,7 +1028,8 @@ def query_just_finished() -> list[Download]:
 
 # What the start page and its polled fragment show: every job of the queue in its group, and what
 # just finished. The waiting ones stand in the order the worker takes them, the stopped ones by
-# their last change, newest first. `return_to` is where a bulk action comes back to.
+# their last change, newest first. `space` is the free disk space, None when no disk answered;
+# `return_to` is where a bulk action comes back to.
 def queue_context() -> dict:
     jobs = query_downloads(QUEUE_STATUSES, hide_stale_endings=True)
     groups: dict[str, list[Download]] = {'running': [], 'waiting': [], 'stopped': []}
@@ -1035,7 +1037,10 @@ def queue_context() -> dict:
         groups[queue_group(job)].append(job)
     oldest = datetime.min.replace(tzinfo=timezone.utc)
     groups['stopped'].sort(key=lambda job: compute_latest_timestamp(job) or oldest, reverse=True)
-    return {'jobs': jobs, **groups, 'finished': query_just_finished(), 'return_to': '/'}
+    return {
+        'jobs': jobs, **groups, 'finished': query_just_finished(), 'space': free_space(),
+        'return_to': '/',
+    }
 
 
 # =======================================================
@@ -1850,7 +1855,8 @@ def bulk_delete(job_ids: list[int] = Form(default=[]), return_to: str = Form('/h
 # partial and swap it in themselves once the answer is yes.
 
 # GET /api/queue: whether any row changed since `since`, plus the current baseline. Without a
-# `since` it reports no change, so a first poll only picks the baseline up.
+# `since` it reports no change, so a first poll only picks the baseline up. `space` is the text about
+# the free disk space, which changes without any row: the page compares it with the one it shows.
 @app.get('/api/queue')
 def api_queue(since: Optional[str] = None):
     # One value, read from the updated_at index on every poll from every open tab. Every row has
@@ -1860,11 +1866,13 @@ def api_queue(since: Optional[str] = None):
         latest_update = normalize_datetime(db.query(func.max(Download.updated_at)).scalar())
     since_dt = parse_iso_datetime(since)
     changed = bool(since_dt and latest_update and latest_update > since_dt)
+    space = free_space()
 
     return JSONResponse(
         {
             'changed': changed,
             'latest': latest_update.isoformat() if latest_update else None,
+            'space': space.text if space else '',
         }
     )
 

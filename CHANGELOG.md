@@ -18,6 +18,8 @@ forward again.
 - A subscription's "…" menu has "Check now". The worker checks that one between two downloads, and
   the page shows the result by itself, with the reason if it failed.
   ([#96](https://github.com/Ochsyp/youtube-manager/pull/96))
+- The start page says how much disk space is free, for downloads and in the library. Below 20 GB it
+  warns above the lists. ([#98](https://github.com/Ochsyp/youtube-manager/pull/98))
 
 ### Changed
 

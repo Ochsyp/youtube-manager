@@ -1,10 +1,16 @@
 {# The start page's lists: what runs, what waits, what did not finish and what just finished. Rendered
    inline by index.html and served on its own by GET /api/queue/section, which app.js swaps in when
-   something changed. Requires app.queue_context(): `running`, `waiting`, `stopped` and `finished`.
+   something changed. Requires app.queue_context(): `running`, `waiting`, `stopped`, `finished` and
+   `space`. data-space is the text about the free disk space that app.js compares with the poll's.
    data-job and data-group tell app.js which download moved to another list; the helpers used here
    are app.py globals from jobstate, so the page and the worker describe a job alike. #}
 
 {% import "partials/job_actions.html" as actions %}
+
+{# Above the lists only as a warning. It stops nothing. #}
+{% if space and space.low %}
+    <p class="notice warn space" data-space="{{ space.text }}"><span><strong>{{ space.low }}</strong> {{ space.words }}. Downloads go on until the disk is full.</span></p>
+{% endif %}
 
 {% for job in running %}{{ actions.running_panel(job) }}{% endfor %}
 
@@ -110,3 +116,5 @@
         </ul>
     </section>
 {% endif %}
+
+{% if space and not space.low %}<p class="space" data-space="{{ space.text }}">{{ space.words }}</p>{% endif %}
