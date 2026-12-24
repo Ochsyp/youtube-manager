@@ -21,18 +21,29 @@ GB = 1000 ** 3
 # Below this many free bytes on either disk the page warns.
 LOW_SPACE_BYTES = 20 * GB
 
-# How old a measurement may be when a page shows it.
+# How old a measurement may be when a page shows it, and from what age on a new one is started. The
+# time between lets a slow disk answer while its last number still shows.
 KEEP_SECONDS = 30
+RENEW_SECONDS = 20
 
 # How long a page waits for a disk. Asking takes microseconds, unless a network drive hangs.
 WAIT_SECONDS = 1.0
 
 
-# What a disk answered: the bytes the app's user can still write, and which file system it is, to
+# What a disk answered: the bytes the app's user can still write, and its size and device number, to
 # tell whether two folders share it.
 class Space(NamedTuple):
     free: int
+    total: int
     device: int
+
+    # Two btrfs subvolumes of one disk have different device numbers but report the same size and, but
+    # for what was written between the two questions, the same free space. Two disks alike in both are
+    # taken for one, whose single number is then right for either.
+    def shares_disk(self, other: 'Space') -> bool:
+        return self.device == other.device or (
+            self.total == other.total and abs(self.free - other.free) < GB
+        )
 
 
 # Ask the disk that holds `path`. Raises OSError when the folder is not there. None for a file system
@@ -41,10 +52,10 @@ def ask_disk(path: Path) -> Optional[Space]:
     usage = shutil.disk_usage(path)
     if not usage.total:
         return None
-    return Space(usage.free, os.stat(path).st_dev)
+    return Space(usage.free, usage.total, os.stat(path).st_dev)
 
 
-# The free space at one folder, measured at most every KEEP_SECONDS and never waited for longer than
+# The free space at one folder, measured at most every RENEW_SECONDS and never waited for longer than
 # WAIT_SECONDS. A request to a hanging disk cannot be interrupted, so it runs on a daemon thread, and
 # while that one hangs no second one is started.
 class DiskWatch:
@@ -56,17 +67,23 @@ class DiskWatch:
         self.asked_at = 0.0
         self.answered: Optional[threading.Event] = None
 
-    # Start a measurement unless the last one still holds or one is under way.
+    # The age of the last measurement, endless before the first. Called with the lock held.
+    def _age(self) -> float:
+        return float('inf') if self.measured_at is None else time.monotonic() - self.measured_at
+
+    # Start a measurement unless the last one is recent or one is under way. Without a thread to run
+    # it, the disk counts as one that did not answer.
     def refresh(self) -> None:
         with self.lock:
-            now = time.monotonic()
-            if self.answered is not None or (
-                self.measured_at is not None and now - self.measured_at < KEEP_SECONDS
-            ):
+            if self.answered is not None or self._age() < RENEW_SECONDS:
                 return
-            self.asked_at = now
+            self.asked_at = time.monotonic()
             self.answered = threading.Event()
-            threading.Thread(target=self._measure, daemon=True, name='disk-space').start()
+            try:
+                threading.Thread(target=self._measure, daemon=True, name='disk-space').start()
+            except RuntimeError as exc:
+                logging.warning('Could not start measuring the free disk space: %s', exc)
+                self.space, self.measured_at, self.answered = None, self.asked_at, None
 
     def _measure(self) -> None:
         space = None
@@ -80,16 +97,16 @@ class DiskWatch:
                 answered, self.answered = self.answered, None
             answered.set()
 
-    # The space measured last, or None when the disk did not answer: at once for one that has hung
-    # for longer than WAIT_SECONDS already.
+    # The space measured last, or None when the disk did not answer. Waits only when there is no number
+    # fresh enough to show, and not for a disk that has hung for longer than WAIT_SECONDS already.
     def read(self) -> Optional[Space]:
         self.refresh()
         with self.lock:
+            if self.answered is None or (self.space and self._age() < KEEP_SECONDS):
+                return self.space
             answered, asked_at = self.answered, self.asked_at
-        if answered is not None:
-            left = asked_at + WAIT_SECONDS - time.monotonic()
-            if not answered.wait(max(left, 0)):
-                return None
+        if not answered.wait(max(asked_at + WAIT_SECONDS - time.monotonic(), 0)):
+            return None
         with self.lock:
             return self.space
 
@@ -124,9 +141,10 @@ class FreeSpace(NamedTuple):
 
 # The words for the two disks, or None when neither answered. One that did not is left out.
 def describe(downloads: Optional[Space], library: Optional[Space]) -> Optional[FreeSpace]:
-    if downloads and library and downloads.device == library.device:
-        low = 'Little space is left.' if downloads.free < LOW_SPACE_BYTES else None
-        return FreeSpace(f'{size_text(downloads.free)} free', low)
+    if downloads and library and downloads.shares_disk(library):
+        free = min(downloads.free, library.free)
+        low = 'Little space is left.' if free < LOW_SPACE_BYTES else None
+        return FreeSpace(f'{size_text(free)} free', low)
 
     known = [
         (space, place) for space, place in ((downloads, 'for downloads'), (library, 'in the library'))

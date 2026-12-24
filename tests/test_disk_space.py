@@ -20,6 +20,11 @@ TB = 1000 * GB
 Usage = namedtuple('Usage', 'total used free')
 
 
+# What the example disk number `device` answers. Each has a size of its own.
+def disk(free: int, device: int) -> Space:
+    return Space(free, (3 + device) * TB, device)
+
+
 # Stand in for both disks: `downloads` and `library` are free bytes, or None for a folder that is
 # not there; `shared` puts both on one disk. Starts with nothing measured yet.
 def set_disks(monkeypatch, downloads, library, shared=False) -> None:
@@ -27,7 +32,7 @@ def set_disks(monkeypatch, downloads, library, shared=False) -> None:
         def ask(path, free=free, device=device):
             if free is None:
                 raise FileNotFoundError(path)
-            return Space(free, device)
+            return disk(free, device)
 
         watch = DiskWatch(diskspace.DOWNLOAD_PATH if name == 'DOWNLOADS' else diskspace.MEDIA_PATH)
         monkeypatch.setattr(watch, '_ask', ask, raising=False)
@@ -63,14 +68,25 @@ def test_size_text(size, text):
 
 # One disk needs one number, two are told apart, and one that did not answer is left out.
 @pytest.mark.parametrize(('downloads', 'library', 'words'), [
-    (Space(412 * GB, 1), Space(412 * GB, 1), '412 GB free'),
-    (Space(412 * GB, 1), Space(1800 * GB, 2), 'Free: 412 GB for downloads, 1.8 TB in the library'),
-    (Space(412 * GB, 1), None, 'Free: 412 GB for downloads'),
-    (None, Space(1800 * GB, 2), 'Free: 1.8 TB in the library'),
+    (disk(412 * GB, 1), disk(412 * GB, 1), '412 GB free'),
+    (disk(412 * GB, 1), disk(1800 * GB, 2), 'Free: 412 GB for downloads, 1.8 TB in the library'),
+    (disk(412 * GB, 1), None, 'Free: 412 GB for downloads'),
+    (None, disk(1800 * GB, 2), 'Free: 1.8 TB in the library'),
 ])
 def test_words_with_enough_space(downloads, library, words):
     space = describe(downloads, library)
     assert (space.words, space.low, space.text) == (words, None, words)
+
+
+# Two btrfs subvolumes of one disk differ in the device number only; the lower number shows.
+@pytest.mark.parametrize(('library', 'words'), [
+    (Space(412 * GB, 4 * TB, 2), '412 GB free'),
+    (Space(411 * GB + 1, 4 * TB, 2), '411 GB free'),
+    (Space(411 * GB, 4 * TB, 2), 'Free: 412 GB for downloads, 411 GB in the library'),
+    (Space(412 * GB, 5 * TB, 2), 'Free: 412 GB for downloads, 412 GB in the library'),
+])
+def test_one_disk_with_two_device_numbers(library, words):
+    assert describe(Space(412 * GB, 4 * TB, 1), library).words == words
 
 
 def test_no_words_without_an_answer():
@@ -79,13 +95,13 @@ def test_no_words_without_an_answer():
 
 # The warning starts below 20 GB on either disk and says which one it means.
 @pytest.mark.parametrize(('downloads', 'library', 'low'), [
-    (Space(LOW_SPACE_BYTES, 1), Space(LOW_SPACE_BYTES, 2), None),
-    (Space(LOW_SPACE_BYTES, 1), Space(LOW_SPACE_BYTES, 1), None),
-    (Space(LOW_SPACE_BYTES - 1, 1), Space(TB, 2), 'Little space is left for downloads.'),
-    (Space(TB, 1), Space(LOW_SPACE_BYTES - 1, 2), 'Little space is left in the library.'),
-    (Space(0, 1), Space(0, 2), 'Little space is left for downloads and in the library.'),
-    (Space(LOW_SPACE_BYTES - 1, 1), Space(LOW_SPACE_BYTES - 1, 1), 'Little space is left.'),
-    (None, Space(0, 2), 'Little space is left in the library.'),
+    (disk(LOW_SPACE_BYTES, 1), disk(LOW_SPACE_BYTES, 2), None),
+    (disk(LOW_SPACE_BYTES, 1), disk(LOW_SPACE_BYTES, 1), None),
+    (disk(LOW_SPACE_BYTES - 1, 1), disk(TB, 2), 'Little space is left for downloads.'),
+    (disk(TB, 1), disk(LOW_SPACE_BYTES - 1, 2), 'Little space is left in the library.'),
+    (disk(0, 1), disk(0, 2), 'Little space is left for downloads and in the library.'),
+    (disk(LOW_SPACE_BYTES - 1, 1), disk(LOW_SPACE_BYTES - 1, 1), 'Little space is left.'),
+    (None, disk(0, 2), 'Little space is left in the library.'),
 ])
 def test_warning_level(downloads, library, low):
     space = describe(downloads, library)
@@ -111,11 +127,23 @@ def test_a_disk_of_unknown_size_counts_as_no_answer(monkeypatch, tmp_path):
     assert diskspace.ask_disk(tmp_path).free == 0
 
 
-# A measurement, a failed one too, is kept for 30 seconds and then made anew.
-def test_a_measurement_is_kept_for_30_seconds(monkeypatch, tmp_path):
-    clock = [1000.0]
-    monkeypatch.setattr(diskspace, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
-    answers = [Space(GB, 1), OSError('Example fault'), Space(2 * GB, 1)]
+# A clock that stands still until the test moves it.
+@pytest.fixture
+def clock(monkeypatch):
+    now = SimpleNamespace(value=1000.0)
+    monkeypatch.setattr(diskspace, 'time', SimpleNamespace(monotonic=lambda: now.value))
+    return now
+
+
+# Wait for the measurement under way in `watch`, if any.
+def settle(watch: DiskWatch) -> None:
+    answered = watch.answered
+    assert answered is None or answered.wait(5)
+
+
+# A measurement, a failed one too, holds for 20 seconds; the next one replaces it.
+def test_a_measurement_is_renewed_after_20_seconds(monkeypatch, clock, tmp_path):
+    answers = [disk(GB, 1), OSError('Example fault'), disk(2 * GB, 1)]
     asked = []
 
     def ask(path):
@@ -129,11 +157,58 @@ def test_a_measurement_is_kept_for_30_seconds(monkeypatch, tmp_path):
     watch = DiskWatch(tmp_path)
 
     for moment, expected, count in (
-        (1000, answers[0], 1), (1029.9, answers[0], 1), (1030, None, 2), (1059, None, 2),
-        (1060, answers[2], 3),
+        (1000, answers[0], 1), (1019.9, answers[0], 1), (1020, None, 2), (1039.9, None, 2),
+        (1040, answers[2], 3),
     ):
-        clock[0] = moment
+        clock.value = moment
+        watch.refresh()
+        settle(watch)
         assert (watch.read(), len(asked)) == (expected, count)
+
+
+# While a slow disk is asked again its last number still shows, until that is 30 seconds old.
+def test_a_slow_disk_keeps_its_number_meanwhile(monkeypatch, clock, tmp_path):
+    release = threading.Event()
+    release.set()
+    asked = []
+
+    def ask(path):
+        asked.append(path)
+        release.wait(20)
+        return disk(len(asked) * GB, 1)
+
+    monkeypatch.setattr(diskspace, 'ask_disk', ask)
+    watch = DiskWatch(tmp_path)
+    assert watch.read() == disk(GB, 1)
+
+    release.clear()
+    try:
+        for moment, expected in ((1020, disk(GB, 1)), (1029.9, disk(GB, 1)), (1030, None)):
+            clock.value = moment
+            assert (watch.read(), len(asked)) == (expected, 2)
+        waiting = watch.answered
+    finally:
+        release.set()
+    assert waiting.wait(5) and watch.read() == disk(2 * GB, 1)
+
+
+# Without a thread to spare the page loads without the line, and the next measurement works again.
+def test_no_thread_to_measure_with(monkeypatch, clock, client):
+    set_disks(monkeypatch, 412 * GB, 1800 * GB)
+
+    class NoThread:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(diskspace, 'threading', SimpleNamespace(Thread=NoThread, Event=threading.Event))
+        page = client.get('/')
+    assert page.status_code == 200 and 'data-space' not in page.text
+    clock.value += diskspace.RENEW_SECONDS
+    assert 'Free: 412 GB for downloads, 1.8 TB in the library<' in client.get('/').text
 
 
 # A disk that hangs costs one short wait, whoever asks meanwhile gets an answer at once, and no
@@ -145,7 +220,7 @@ def test_a_hanging_disk_is_left_out(monkeypatch, client, library):
     def hang(path):
         asked.append(path)
         release.wait(20)
-        return Space(200 * GB, 2)
+        return disk(200 * GB, 2)
 
     monkeypatch.setattr(diskspace.LIBRARY, '_ask', hang)
     try:
