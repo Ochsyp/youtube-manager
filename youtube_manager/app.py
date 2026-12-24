@@ -1217,7 +1217,10 @@ def subscription_state(sub: Subscription, now: Optional[datetime] = None) -> str
     lasting = sub.check_problem in LASTING_CHECK_PROBLEMS
     if sub.last_checked:
         return 'overdue' if lasting else 'checked'
-    if lasting or (known and sub.check_problem):
+    # Another reason waits its two hours for a new subscription too, counted from when it was added.
+    added = normalize_datetime(sub.created_at)
+    is_new = added is not None and now - added <= CHECK_OVERDUE_AFTER
+    if lasting or (known and sub.check_problem and not is_new):
         return 'failed'
     return 'asked' if known and sub.backfill_existing else 'new'
 

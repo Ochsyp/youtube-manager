@@ -441,14 +441,17 @@ GAVE_UP_PREFIX = re.compile(r'^Gave up after \d+ automatic retries: ')
 # The common errors by what yt-dlp or the worker writes, each with a name for its cause. The first
 # match wins, so a narrower case stands before the wider one that would also match it: YouTube
 # reports a rate limit, a removal and a country block all as "Video unavailable". The causes that
-# pass by themselves stand before the ones that call a channel or playlist gone.
+# pass by themselves stand before the ones that call a channel or playlist gone. 'offline' takes
+# only yt-dlp's errors about a request: a folder on a network drive that is down fails with the same
+# "No route to host", and that is no missing connection to YouTube.
 ERROR_CAUSES = tuple((cause, re.compile(pattern, re.I)) for cause, pattern in (
     ('limited', r'rate-limited|HTTP Error 429'),
     ('refused', r'HTTP Error 403'),
-    ('offline', r'name resolution|name or service not known|(?:failed to|could not) resolve'
+    ('offline', r'^ERROR:.*(?:unable to download|got error|urlopen error).*'
+                r'(?:name resolution|name or service not known|(?:failed to|could not) resolve'
                 r'|no address associated|network is unreachable|no route to host'
                 r'|connection refused|(?:could not|unable to) connect|tunnel connection failed'
-                r'|(?:connection|read|handshake|urlopen error)\b.* timed out'),
+                r'|\btimed out)'),
     ('private', r'\bprivate video|video is private'),
     ('robot', r'not a bot'),
     ('age', r'confirm your age'),

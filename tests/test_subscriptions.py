@@ -1083,7 +1083,7 @@ LIMITED = ([], 'ERROR: [youtube:tab] PLx: Unable to download API page: HTTP Erro
 
 # An error with everything that must not leave the log.
 SECRET_ERROR = (
-    'ERROR: [youtube:tab] @example: Unable to connect to proxy '
+    'ERROR: [youtube:tab] @example: Unable to download API page: Unable to connect to proxy '
     'http://user:made-up-password@proxy.example.test:3128 (cookie SID=made-up-cookie)'
 )
 
@@ -1146,7 +1146,7 @@ def test_other_failures_store_other(caplog, monkeypatch, db):
 
 # Nothing of an error but its word reaches the database or the page: no password, address or cookie.
 def test_check_problem_keeps_secrets_out(client, monkeypatch, empty_db, db):
-    subscription_id = make_subscription(db, channel_id=make_channel(db))
+    subscription_id = make_subscription(db, channel_id=make_channel(db), created_at=CHECKED_AT)
     script_scans(monkeypatch, ([], SECRET_ERROR))
 
     worker.check_subscriptions()
