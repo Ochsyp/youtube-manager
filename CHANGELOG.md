@@ -7,54 +7,71 @@ describes.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
+A new look for every page of the web UI, on a desktop, on a phone and in the dark. It changes no
+setting, volume or schema, and every page keeps its address, so going back to 1.2.9 needs no step.
+yt-dlp stays at 2026.12.12 and the bgutil plugin at 2.0.2, so the PO-token provider stays at 2.0.2.
+
+One host may need a change: the pages now load their style, script and icons as files from the UI,
+so a reverse proxy that passes on only some paths has to pass on `/static/` and `/favicon.ico` too.
+
 ### Added
 
 - The UI has a logo, an icon in the browser tab and one for a phone's home screen.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
 - The UI follows the device's light or dark setting.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91),
+  [#92](https://github.com/Ochsyp/youtube-manager/pull/92))
+- A failed download says why in plain words, and when the next automatic try comes. The page of a
+  playlist or channel says so for each video.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91),
+  [#92](https://github.com/Ochsyp/youtube-manager/pull/92))
+- The start page lists what finished in the last 24 hours, up to five.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
-- The start page says why a download failed in plain words, and when the next automatic try
-  comes. It also lists what finished in the last 24 hours, up to five.
-  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- A subscription says whether it is off, was never checked, or had no successful check for two
+  hours. The worker's log has the reason of a failed check.
+  ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
 - Pasting an address picks Video, Playlist or Channel. The choice can still be changed.
-  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91),
+  [#92](https://github.com/Ochsyp/youtube-manager/pull/92))
 - A page that refreshes itself says when it lost its connection, and since when.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
-- A subscription says when no check has worked for two hours, and which ones are off or were never
-  checked. ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
-- A download's page lists every video of a playlist with its state, reason and next automatic try.
-  ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
 
 ### Changed
 
-- The start page has a new look that also fits a phone: the running download on top, then the rest.
-  Rarer actions are behind a "…" button, and checkboxes appear after Select several.
+- All pages have a new design that fits a phone. Lists replace the wide tables, so nothing scrolls
+  sideways. The start page shows the running download on top, and a download's page starts with how
+  it stands and what can be done about it.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91),
+  [#92](https://github.com/Ochsyp/youtube-manager/pull/92))
+- Rarer actions are behind a "…" button, and checkboxes appear after Select several.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91),
+  [#92](https://github.com/Ochsyp/youtube-manager/pull/92))
+- Some actions have clearer names:
+  - Fetch Metadata is now Refresh details.
+  - Download existing now is now Get older videos now.
+  - Sweep existing files is now Check the library for finished files, in the "…" menu of History.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91),
+  [#92](https://github.com/Ochsyp/youtube-manager/pull/92))
+- A new subscription offers "Older videos too" or "New videos only" in place of the backfill
+  setting. The choice can be changed until the first check, since it did nothing after that. Get
+  older videos now fetches them later.
+  ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
+- A refused address stays in its field, with the reason under it and the choices made.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91),
+  [#92](https://github.com/Ochsyp/youtube-manager/pull/92))
+- Messages stay until they are closed, and a refusal is red. They used to vanish after ten seconds.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
-- Subscriptions, History, a download's page and its log have the new look too. Lists replace the
-  tables, so nothing scrolls sideways on a phone.
-  ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
-- "Backfill" is now "Older videos too" or "New videos only", and Download existing now is now called
-  Get older videos now. The pages say download and video instead of job, item and child.
-  ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
-- Older videos too can be changed only until the first check, because it did nothing after that.
-  ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
-- A refused subscription address stays in the field with the choices made.
-  ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
 - Cancel all asks first.
-  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
-- A refused address stays in the field with the reason under it, and a refusal is red. Messages
-  stay until closed; they used to vanish after ten seconds.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
 - Times are shown in the device's own time zone instead of UTC.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
-- Fetch Metadata is now called Refresh details. Sweep existing files is now called Check the
-  library for finished files and is on the History page.
-  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- The image ships Starlette 1.11.2 instead of 1.11.0.
+  ([#90](https://github.com/Ochsyp/youtube-manager/pull/90))
 
 ### Fixed
 
-- The pages no longer scroll sideways on a phone.
-  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
 - The question before Remove says that a partial download is deleted too.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
 
@@ -805,7 +822,8 @@ plugin refuses a provider of another major release and warns about any other dif
 - No reverse-proxy name is built in. Before deploying, set `YTM_ALLOWED_HOSTS` on the web service
   to the name the proxy serves the UI under, or every request through the proxy gets 400.
 
-[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.9...HEAD
+[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.9...v1.3.0
 [1.2.9]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.8...v1.2.9
 [1.2.8]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.7...v1.2.8
 [1.2.7]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.6...v1.2.7
