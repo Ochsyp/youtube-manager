@@ -565,30 +565,56 @@ def test_refresh_of_many_downloads_nothing_new(client, db, make_job, route, stat
     assert statuses(db, job) == ['queued']
 
 
-# A playlist whose every video was skipped or removed can be downloaded from its own page alone: it
-# says so there, and nothing else on it does. With a cancelled video in it, that page offers Retry.
-@pytest.mark.parametrize('status', ['failed', 'deleted'])
-def test_only_its_own_page_downloads_a_skipped_playlist(client, db, make_job, status):
-    parent = playlist_parent(make_job, status)
-    children = [
-        video(make_job, V1, parent_id=parent.id, status=SKIPPED_STATUS),
-        video(make_job, V2, parent_id=parent.id, status='deleted'),
-    ]
+# "Refresh details of all videos" on a playlist's own page downloads its videos only when every one was
+# skipped or removed: that page says so and offers no other way. One video with a file, or one that
+# was cancelled, and none is downloaded. The history and a selection never download any.
+@pytest.mark.parametrize(('videos', 'after'), [
+    ([(SKIPPED_STATUS, None), (SKIPPED_STATUS, None)], ['redownload', 'queued', 'queued']),
+    ([('deleted', None), ('deleted', None)], ['redownload', 'queued', 'queued']),
+    ([(SKIPPED_STATUS, None), ('deleted', None)], ['redownload', 'queued', 'queued']),
+    ([(SKIPPED_STATUS, None), ('completed', 'Video.mp4')],
+     ['redownload', SKIPPED_STATUS, 'redownload']),
+    ([('deleted', None), ('completed', 'Video.mp4')], ['redownload', 'deleted', 'redownload']),
+    ([(SKIPPED_STATUS, None), ('cancelled', None)], None),
+    ([('deleted', None), ('cancelled', None)], None),
+], ids=['all skipped', 'all removed', 'skipped and removed', 'skipped, one with a file',
+        'removed, one with a file', 'skipped, one cancelled', 'removed, one cancelled'])
+def test_own_page_downloads_only_a_skipped_or_removed_playlist(client, db, make_job, videos, after):
+    # An own playlist for each way to ask, as asking changes it. The settled status is the one the
+    # app gives a playlist of such videos.
+    def insert(prefix: str) -> list[Download]:
+        states = [state for state, _ in videos]
+        settled = next((state for state in ('completed', 'cancelled') if state in states), 'failed')
+        parent = playlist_parent(make_job, settled)
+        return [parent, *(
+            video(make_job, f'{prefix * 10}{number}', parent_id=parent.id, status=state, filename=file)
+            for number, (state, file) in enumerate(videos)
+        )]
 
-    for route in ('history', 'selection'):
-        refresh(client, parent, route)
-        assert statuses(db, parent, *children) == [status, SKIPPED_STATUS, 'deleted']
+    for prefix, route in (('b', 'history'), ('c', 'selection')):
+        rows = insert(prefix)
+        before = statuses(db, *rows)
+        refresh(client, rows[0], route)
+        has_file = any(file for _, file in videos)
+        assert statuses(db, *rows) == (after if has_file else before), route
+
+    rows = insert('d')
+    before = statuses(db, *rows)
+    offered = f'action="/job/{rows[0].id}/redownload"' in client.get(f'/job/{rows[0].id}').text
+    page = refresh(client, rows[0], 'own page')
+    assert offered is (after is not None)
+    assert statuses(db, *rows) == (after or before)
+    assert ('None of its videos has a file' in page.text) is (after is None)
+
+
+# A playlist removed as a whole is downloaded again from its own page, and its row with it.
+def test_own_page_downloads_a_removed_playlist(client, db, make_job):
+    parent = playlist_parent(make_job, 'deleted')
+    child = video(make_job, V1, parent_id=parent.id, status='deleted')
+
     refresh(client, parent, 'own page')
-    assert statuses(db, parent, *children) == ['redownload', 'queued', 'queued']
 
-    mixed = playlist_parent(make_job, 'cancelled')
-    video(make_job, V3, parent_id=mixed.id, status='cancelled')
-    video(make_job, V4, parent_id=mixed.id, status=SKIPPED_STATUS)
-    offered = client.get(f'/job/{mixed.id}').text
-    assert f'action="/job/{mixed.id}/redownload"' not in offered
-    assert f'action="/retry/{mixed.id}"' in offered
-    page = refresh(client, mixed, 'own page')
-    assert 'None of its videos has a file' in page.text and statuses(db, mixed) == ['cancelled']
+    assert statuses(db, parent, child) == ['redownload', 'queued']
 
 
 # A cancelled playlist stays cancelled while the videos it had finished are refreshed: settled anew
