@@ -83,10 +83,10 @@ from youtube_manager.jobstate import (
     running_video,
     settle_parent,
     stopped_by_limit,
-    videos_to_refresh,
     stopped_reason,
     summarize_children,
     video_position,
+    videos_to_refresh,
 )
 from youtube_manager.media import extract_youtube_id
 from youtube_manager.organizer import remove_downloaded_files, remove_staging_leftovers
@@ -737,9 +737,11 @@ def requeue_job(job: Download, statuses=FAILED_OR_CANCELLED, search_library: boo
 
     changed = apply_status_update_to_hierarchy(job, reset)
     if changed and job.parent_id is None and job.children:
-        # Parent shows queued too, so the UI reflects the retry. A cancel still pending on it
+        # Parent shows queued too, so the UI reflects the retry; one that waits for its own refresh
+        # does already, and the worker takes no other status of it. A cancel still pending on it
         # would settle the rerun hierarchy as cancelled (jobstate.settle_parent), so it goes.
-        job.status = 'queued'
+        if job.status != 'redownload':
+            job.status = 'queued'
         job.cancel_requested = False
     return changed
 

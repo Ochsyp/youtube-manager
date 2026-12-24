@@ -2229,8 +2229,9 @@ def retry_failed_jobs() -> None:
             for job in candidates:
                 if apply_status_update_to_hierarchy(job, retry_one):
                     # A parent shows queued while its videos rerun. A deleted parent stays deleted
-                    # around a video fetched again under it, as jobstate.settle_parent keeps it.
-                    if job.children and job.status != 'deleted':
+                    # around a video fetched again under it, as jobstate.settle_parent keeps it. One
+                    # that waits for its own refresh keeps that: the worker takes no other status of it.
+                    if job.children and job.status not in ('deleted', 'redownload'):
                         job.status = 'queued'
                     reset.add(job.id)
             # The walks held no lock, so the web may have deleted, cancelled or retried a row

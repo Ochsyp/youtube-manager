@@ -607,6 +607,24 @@ def test_refresh_keeps_a_playlist_cancelled(monkeypatch, client, db, make_job, l
     assert statuses(db, parent, filed, failed) == ['cancelled', 'completed', 'failed']
 
 
+# A failed video retried while its playlist waits for a refresh, by the worker or by a click, does not
+# take that refresh away: the playlist keeps the one status the worker takes it up in.
+@pytest.mark.parametrize('retry', ['worker', 'click'])
+def test_retry_keeps_a_waiting_playlist_refresh(client, db, make_job, library, retry):
+    parent = playlist_parent(make_job, 'failed')
+    filed = video(make_job, V1, parent_id=parent.id, status='completed', filename='Video.mp4')
+    failed = video(make_job, V2, parent_id=parent.id, status='failed')
+    refresh(client, parent, 'own page')
+
+    if retry == 'worker':
+        worker.retry_failed_jobs()
+    else:
+        client.post(f'/retry/{parent.id}')
+
+    assert statuses(db, parent, filed, failed) == ['redownload', 'redownload', 'queued']
+    assert worker.get_next_job().id == parent.id
+
+
 # A video added before the playlist that took it over runs first. The playlist settles with it
 # instead of showing as waiting for good.
 def test_refresh_settles_when_its_videos_ran_first(monkeypatch, client, db, make_job):

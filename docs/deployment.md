@@ -108,8 +108,8 @@ All settings are environment variables.
 the host. While the file is missing, the organizer files nothing and logs ERROR at most once an
 hour. So a library disk that is not mounted gets no files.
 
-The worker also refuses to download a video again whose file it cannot find. Without the variable,
-"Refresh details" downloads every such video again while the disk is missing.
+While the file is missing, the worker also does not download a library video again because it cannot
+find it. Without the variable, "Refresh details" downloads such a video again when the disk is gone.
 
 > **Warning:** create the file before you set the variable, or nothing is filed.
 
