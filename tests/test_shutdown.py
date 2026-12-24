@@ -253,7 +253,7 @@ def quiet_worker_loop(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         'retry_failed_jobs', 'check_subscriptions', 'populate_missing_parent_metadata',
         'backfill_all_playlist_indexes',
     ):
-        monkeypatch.setattr(worker, name, lambda name=name: ran.append(name))
+        monkeypatch.setattr(worker, name, lambda name=name, **kwargs: ran.append(name))
     monkeypatch.setattr(
         worker, 'organizer_scan_and_process', lambda tick: ran.append('organize'),
     )

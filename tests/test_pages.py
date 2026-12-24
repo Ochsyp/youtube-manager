@@ -14,7 +14,7 @@ import pytest
 
 from youtube_manager import worker
 from youtube_manager.app import HISTORY_PAGE_SIZE, subscription_rows
-from youtube_manager.database import Channel, Playlist, Subscription, utcnow
+from youtube_manager.database import Channel, Playlist, Subscription, check_waits, utcnow
 from youtube_manager.jobstate import MAX_AUTO_RETRIES, SUBSCRIPTION_CHECK_INTERVAL_SECONDS
 
 FORBIDDEN = 'ERROR: unable to download video data: HTTP Error 403: Forbidden'
@@ -173,6 +173,129 @@ def test_switched_on_after_long_says_the_check_is_to_come(client, db):
 
     assert 'Switched on. Its next check is still to come. Checks run every 30 minutes' in page
     assert 'One just switched on waits for its next check.' in page
+
+
+# "Check now" is offered for a subscription that is on, first in its menu, and gone while a request
+# waits. The row says when the check starts, and marks itself for app.js to follow.
+@pytest.mark.parametrize(('waited', 'status', 'words'), [
+    (timedelta(0), None, 'It starts in a moment.'),
+    (timedelta(0), 'queued', 'It starts in a moment.'),
+    (timedelta(hours=1), 'downloading', 'It starts after the running download.'),
+    (timedelta(minutes=3), None, 'It starts when the worker is free.'),
+])
+def test_requested_check_on_the_page(client, db, make_job, waited, status, words):
+    sub_id = subscribe(db, 'Known', last_checked=utcnow() - timedelta(days=1))
+    subscribe(db, 'Off', url=CHANNEL + '2', enabled=False)
+    if status:
+        make_job(status=status)
+    page = client.get('/subscriptions').text
+    offered = re.findall(r'action="([^"]+/check-now)"', page)
+    assert offered == [f'/subscriptions/{sub_id}/check-now']
+    assert page.index('/check-now') < page.index('/backfill-now')
+    assert 'data-asked' not in page
+
+    client.post(offered[0])
+    with db() as session:
+        session.get(Subscription, sub_id).check_requested_at = utcnow() - waited
+        session.commit()
+    page = client.get('/subscriptions').text
+
+    assert f'Check asked for. {words}' in visible(page)
+    assert '/check-now' not in page and page.count(' data-asked') == 1
+    section = client.get('/api/subscriptions/section').text
+    assert '<html' not in section and section.strip() in page
+
+
+# A second click while one waits keeps the first request's time.
+def test_second_request_changes_nothing(client, db):
+    sub_id = subscribe(db, 'Known')
+    times = []
+    for _ in range(2):
+        page = client.post(f'/subscriptions/{sub_id}/check-now').text
+        assert 'Check asked for. This page shows the result when it is done.' in visible(page)
+        with db() as session:
+            times.append(session.get(Subscription, sub_id).check_requested_at)
+    assert times[0] is not None and times[0] == times[1]
+
+
+# The same subscription is checked by hand again after five minutes, or after thirty when YouTube had
+# just limited requests. A time in the future, from before the clock was set back, holds nothing up.
+@pytest.mark.parametrize(('problem', 'ago', 'refusal'), [
+    (None, timedelta(seconds=20), 'It was checked just now. It can be checked again in 5 minutes.'),
+    ('gone', timedelta(minutes=4, seconds=20),
+     'It was checked just now. It can be checked again in 1 minute.'),
+    (None, timedelta(minutes=5), None),
+    ('limited', timedelta(minutes=6),
+     'YouTube limited requests at its last check. It can be checked again in 24 minutes.'),
+    ('limited', timedelta(minutes=30), None),
+    (None, timedelta(hours=-1), None),
+])
+def test_request_soon_after_a_check(client, db, problem, ago, refusal):
+    sub_id = subscribe(db, 'Known', check_problem=problem, check_finished_at=utcnow() - ago)
+
+    page = visible(client.post(f'/subscriptions/{sub_id}/check-now').text)
+
+    assert ('Check asked for.' in page) == (refusal is None)
+    if refusal:
+        assert refusal in page
+    with db() as session:
+        assert check_waits(session.get(Subscription, sub_id)) == (refusal is None)
+
+
+# One that is off or gone cannot be asked for a check.
+def test_request_for_one_that_is_off_or_gone(client, db):
+    sub_id = subscribe(db, 'Off', enabled=False)
+
+    assert 'Switch the subscription on first.' in client.post(f'/subscriptions/{sub_id}/check-now').text
+    assert 'Subscription not found.' in client.post('/subscriptions/99/check-now').text
+    with db() as session:
+        assert session.get(Subscription, sub_id).check_requested_at is None
+
+
+# Whoever asked for a check sees at once why it failed, not after two hours, and until a check works
+# again. Asking again hides the old answer until the new one is there.
+def test_requested_check_that_fails_shows_why_at_once(client, monkeypatch, db):
+    monkeypatch.setattr(worker, '_subscription_failures', {})
+    monkeypatch.setattr(worker, '_requests_run', {})
+    sub_id = subscribe(db, 'Known', last_checked=utcnow() - timedelta(minutes=40))
+    limited = ([], 'ERROR: [youtube:tab] PLx: HTTP Error 429: Too Many Requests')
+    results = [limited, limited, limited, ([], None), limited]
+    monkeypatch.setattr(worker, 'scan_video_ids', lambda url, playlist_items=None: results.pop(0))
+
+    # The list as the page shows it.
+    def shown() -> str:
+        return visible(client.get('/api/subscriptions/section').text)
+
+    worker.check_subscriptions()
+    assert LIMITED not in shown()
+    with db() as session:
+        session.get(Subscription, sub_id).check_finished_at = utcnow() - timedelta(hours=1)
+        session.commit()
+    client.post(f'/subscriptions/{sub_id}/check-now')
+    assert LIMITED not in shown() and 'Check asked for.' in shown()
+    worker.check_subscriptions(asked_only=True)
+    assert re.search(r'No successful check since [^.]*\. ' + re.escape(LIMITED), shown())
+    assert 'Check asked for.' not in shown()
+    worker.check_subscriptions()
+    assert LIMITED in shown()
+
+    # One that works takes the request with it, so a later failure waits its two hours again.
+    worker.check_subscriptions()
+    assert LIMITED not in shown()
+    worker.check_subscriptions()
+    assert LIMITED not in shown()
+
+
+# A refresh replaces the list, and app.js finds the control the keyboard was on by its id again.
+def test_subscription_controls_have_ids(client, db):
+    subscribe(db, 'Known')
+    subscribe(db, url=CHANNEL + '2')
+    section = client.get('/api/subscriptions/section').text
+    controls = re.findall(r'<(?:button|summary|a)\b[^>]*>', section)
+    ids = [re.search(r' id="([^"]+)"', control) for control in controls]
+
+    assert controls and all(ids)
+    assert len({match[1] for match in ids}) == len(ids)
 
 
 # The heading counts what is checked and what is off, with the worker's own interval.

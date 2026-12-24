@@ -290,10 +290,45 @@ function followQueue(latest, interval) {
     poller.start();
 }
 
+// Fetches the Subscriptions page's list itself, since it has no cheap question whether anything
+// changed, and stops once no requested check waits.
+class CheckPoller extends PollingManager {
+    constructor(container, interval) {
+        super('/api/subscriptions/section', interval, null);
+        this.container = container;
+    }
+
+    async ask() {
+        const response = await fetch(this.endpoint, { cache: 'no-store', signal: timeLimit(this.limit) });
+        if (!response.ok) return false;
+        const html = await response.text();
+        const waiting = [...this.container.querySelectorAll('[data-asked]')]
+            .map((row) => row.dataset.subscription);
+        swapSection(this.container, html);
+        // Tell a screen reader what became of each check that waited.
+        const news = waiting
+            .map((id) => this.container.querySelector(`[data-subscription="${id}"]:not([data-asked]) .text`))
+            .filter(Boolean)
+            .map((text) => text.textContent.replace(/\s+/g, ' ').trim());
+        if (news.length) document.getElementById('news').textContent = news.join(' ');
+        if (!this.container.querySelector('[data-asked]')) {
+            clearInterval(this.timer);
+            this.timer = null;
+        }
+        return true;
+    }
+}
+
+function followChecks(interval) {
+    const container = document.getElementById('subscriptions-content');
+    if (container?.querySelector('[data-asked]')) new CheckPoller(container, interval).start();
+}
+
 
 // ---------- Start ----------
 
 showLocalTimes(document);
+followChecks(5000);
 
 const addForm = document.getElementById('add-form');
 if (addForm) {

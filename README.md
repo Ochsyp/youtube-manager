@@ -98,6 +98,9 @@ Open the UI under the name the proxy serves it at.
   "Older videos too" or "New videos only". Each subscription says when it was last checked. It says
   in red why the checks fail: at once for a channel or playlist that is gone or private, else after
   two hours without a check that worked. Its switch turns the checks off and on.
+- **Check a subscription now:** open its "…" menu and click Check now. The check starts within
+  seconds, or after the video that downloads right now, and the page shows the result, a failure
+  included. The same one can be checked again after 5 minutes, or 30 when YouTube limited requests.
 - **Follow a download:** the start page shows what runs, what waits and what did not finish. A
   failure says why, and when the next automatic try comes. A download's page shows its details, the
   videos of a playlist and the end of its log. History lists what finished, failed or was cancelled.

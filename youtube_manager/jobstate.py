@@ -489,9 +489,10 @@ FAILURE_REASONS = {
 
 # Why a subscription's check failed, as Subscription.check_problem stores it: one of the words on the
 # right or CHECK_PROBLEM_OTHER, never anything of the error itself.
+CHECK_PROBLEM_LIMITED = 'limited'
 CHECK_PROBLEMS = {
-    'limited': 'limited',
-    'robot': 'limited',
+    'limited': CHECK_PROBLEM_LIMITED,
+    'robot': CHECK_PROBLEM_LIMITED,
     'offline': 'offline',
     'private_playlist': 'private',
     'missing': 'gone',
@@ -506,7 +507,7 @@ LASTING_CHECK_PROBLEMS = frozenset({'gone', 'private'})
 CHECK_PROBLEM_WORDS = {
     'gone': 'YouTube does not find this playlist. It was deleted or made private.',
     'private': 'This playlist is private.',
-    'limited': 'YouTube limits requests right now. This often passes by itself.',
+    CHECK_PROBLEM_LIMITED: 'YouTube limits requests right now. This often passes by itself.',
     'offline': NO_CONNECTION_WORDS,
     CHECK_PROBLEM_OTHER: "The worker's log says why.",
 }
