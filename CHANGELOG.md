@@ -30,7 +30,7 @@ so a reverse proxy that passes on only some paths has to pass on `/static/` and 
 - The start page lists what finished in the last 24 hours, up to five.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
 - A subscription says whether it is off, was never checked, or had no successful check for two
-  hours. The worker's log has the reason of a failed check.
+  hours.
   ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
 - Pasting an address picks Video, Playlist or Channel. The choice can still be changed.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91),
