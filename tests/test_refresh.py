@@ -53,7 +53,8 @@ def filed_video(make_job, library, youtube_id: str = V1, **fields) -> Download:
 # A finished playlist.
 def playlist(make_job, **fields) -> Download:
     values = {'url': 'https://www.youtube.com/playlist?list=PLexample', 'title': 'Example list',
-              'request_type': 'playlist', 'status': 'completed', 'completed_at': T0}
+              'request_type': 'playlist', 'status': 'completed', 'completed_at': T0,
+              'created_at': T0 - timedelta(hours=1)}
     return make_job(**{**values, **fields})
 
 
@@ -151,6 +152,20 @@ def test_failed_refresh_without_the_file_fails(client, monkeypatch, db, make_job
     assert (row.status, row.error) == ('failed', BOT)
     page = client.get(f'/job/{job.id}').text
     assert LIMITED in page and 'could not be refreshed' not in page
+
+
+# The copy another download holds is not this video's file: with its own gone, it fails.
+def test_the_file_of_another_download_does_not_count(client, monkeypatch, db, make_job, library):
+    refuse_lookups(monkeypatch)
+    job = filed_video(make_job, library)
+    other = library.media / f'Other name [{V1}].mp4'
+    (library.media / f'Video {V1} [{V1}].mp4').rename(other)
+    make_job(youtube_id=V1, status='completed', filename=str(other))
+
+    client.post(f'/job/{job.id}/redownload')
+    work()
+
+    assert (stored(db, job).status, stored(db, job).filename) == ('failed', job.filename)
 
 
 # An unexpected error during a refresh is no reason to lose the video either.
@@ -336,6 +351,35 @@ def test_a_limit_stops_the_waiting_refreshes(client, monkeypatch, db, make_job, 
     page = client.get(f'/job/{parent.id}').text
     assert (page.count(LATER), page.count('Finished, details not refreshed')) == (1, 2)
     assert stored(db, waiting).status == 'queued'
+
+
+# The library is searched once per refused lookup, for the video it was about, however many others
+# without a file wait.
+def test_a_limit_does_not_search_for_every_waiting_video(client, monkeypatch, make_job, library):
+    refuse_lookups(monkeypatch)
+    searched = []
+    monkeypatch.setattr(worker, 'find_existing_media', lambda job, **kwargs: searched.append(job.id))
+    jobs = [filed_video(make_job, library, video) for video in (V1, V2, V3)]
+    for job, video in zip(jobs, (V1, V2, V3)):
+        (library.media / f'Video {video} [{video}].mp4').unlink()
+        client.post(f'/job/{job.id}/redownload')
+    work()
+
+    assert searched == [job.id for job in jobs]
+
+
+# A playlist asked for today whose videos were all there before finishes today, so the start page
+# lists it as just finished.
+def test_new_playlist_of_old_videos_finishes_now(client, db, make_job, library):
+    old = filed_video(make_job, library)
+    parent = playlist(
+        make_job, status='expanding', completed_at=None, created_at=datetime.now(timezone.utc))
+
+    worker.create_child_jobs(parent, [V1])
+
+    assert stored(db, old).parent_id == parent.id
+    assert aware(stored(db, parent).completed_at) > datetime.now(timezone.utc) - timedelta(minutes=1)
+    assert 'Example list' in client.get('/').text
 
 
 # Any other failure says nothing about the next video, so the waiting ones are still tried.

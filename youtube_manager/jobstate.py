@@ -273,13 +273,25 @@ def all_videos_finished(children) -> bool:
     return statuses == {'completed'}
 
 
+# When the last video of a playlist or channel that settles as `resolved` finished, so that a refresh
+# which changed no video leaves the time as it was. None for one that did not finish, and for one
+# asked for only after its videos were there: it finishes now.
+def last_video_finished(parent, resolved: str) -> Optional[datetime]:
+    ends = [child.completed_at for child in child_jobs(parent) if child.status == 'completed']
+    if resolved != 'completed' or not ends or not all(ends):
+        return None
+    last = max(normalize_datetime(end) for end in ends)
+    asked = normalize_datetime(parent.created_at)
+    return last if asked is None or last >= asked else None
+
+
 # Settle a parent's stored status by resolve_parent_status()'s rule, as compute_effective_status()
 # shows it; both processes use this.
 # A stored 'cancelled' or 'deleted' stands, a pending cancel on a parent in flight settles it as
 # 'cancelled' once nothing runs unless all its videos are finished, and one left in flight with
-# only skipped children fails. Mutates
-# the row in the caller's session and never commits. True once settled into a terminal state with
-# nothing in flight; False otherwise, and for a parent with no children yet.
+# only skipped children fails. Mutates the row in the caller's session and never commits. True once
+# settled into a terminal state with nothing in flight; False otherwise, and for a parent with no
+# children yet.
 def settle_parent(parent) -> bool:
     children = child_jobs(parent)
     if not children:
@@ -326,12 +338,8 @@ def settle_parent(parent) -> bool:
 
     # Record when the parent settled, and clear it again if a redownload reopened the job.
     if resolved in TERMINAL_STATUS_SET:
-        # A finished one ended with its last video, so a refresh that changed no video leaves the
-        # time as it was.
-        ends = [child.completed_at for child in children if child.status == 'completed']
-        last = max(map(normalize_datetime, ends)) if ends and all(ends) else None
-        parent.completed_at = (
-            parent.completed_at or (last if resolved == 'completed' else None) or utcnow())
+        if parent.completed_at is None:
+            parent.completed_at = last_video_finished(parent, resolved) or utcnow()
         # A settled parent has nothing left to cancel, and a stale flag would make
         # compute_effective_status() report 'cancel requested' over the real outcome forever.
         parent.cancel_requested = False

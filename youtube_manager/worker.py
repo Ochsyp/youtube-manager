@@ -79,6 +79,7 @@ from youtube_manager.media import (
     is_media_file,
     normalize_youtube_id,
 )
+from youtube_manager.organizer import file_claimed_by_another_row as organizer_file_claimed_by_another_row
 from youtube_manager.organizer import library_ready as organizer_library_ready
 from youtube_manager.organizer import organize_single_job as organizer_organize_single_job
 from youtube_manager.organizer import remove_staging_leftovers as organizer_remove_staging_leftovers
@@ -416,13 +417,19 @@ def process_job(job: Download) -> None:
 # Finish a video whose file is on disk although its refresh ended early, and return True; False, and
 # nothing changed, when the file is not there. `error` is why the refresh failed, or None when a
 # person stopped it. organized_at stays as it is: the organizer's next pass files what is not filed.
+# With `search`, a file that has moved is looked for by the video's id; one found that way is not
+# this video's when another row holds it.
 def keep_video_finished(
-    job: Download, error: Optional[str], moment: Optional[datetime] = None,
+    job: Download, error: Optional[str], moment: Optional[datetime] = None, search: bool = True,
 ) -> bool:
     recorded = find_recorded_media(job)
-    found = recorded or find_existing_media(job)
+    found = recorded or (find_existing_media(job) if search else None)
     if not found:
         return False
+    if not recorded:
+        with Session() as db:
+            if organizer_file_claimed_by_another_row(job, found, db):
+                return False
 
     values = {} if recorded else {'filename': str(found)}
     update_job(
@@ -487,7 +494,8 @@ def end_failed_refresh(job: Download) -> None:
 
 # End every other refresh that waits, for the same `error`: YouTube limits this connection, so each
 # would be refused too and prolong the limit. A video without its file keeps its place in the queue,
-# as a download does.
+# as a download does, and so does one whose file has moved: searching the library for each, after
+# every refusal, could hold the worker up for hours.
 def stop_waiting_refreshes(error: str) -> None:
     with Session() as db:
         waiting = (
@@ -500,7 +508,7 @@ def stop_waiting_refreshes(error: str) -> None:
     for job in waiting:
         checkpoint()
         if job.request_type == 'video':
-            ended = keep_video_finished(job, error)
+            ended = keep_video_finished(job, error, search=False)
         else:
             ended = has_children(job.id)
             if ended:
