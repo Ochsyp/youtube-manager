@@ -302,6 +302,8 @@ class CheckPoller extends PollingManager {
         const response = await fetch(this.endpoint, { cache: 'no-store', signal: timeLimit(this.limit) });
         if (!response.ok) return false;
         const html = await response.text();
+        // A whole page is not the list but a proxy's sign-in, once the session there has ended.
+        if (response.redirected || /<!doctype|<html/i.test(html)) return false;
         const waiting = [...this.container.querySelectorAll('[data-asked]')]
             .map((row) => row.dataset.subscription);
         swapSection(this.container, html);
