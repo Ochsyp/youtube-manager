@@ -15,8 +15,8 @@ check of that subscription.
 
 ### Added
 
-- A subscription says why its checks fail. Gone or private shows after the first failed check; request
-  limits, no connection and the rest after two hours. Only one word for the reason is stored.
+- A subscription says why its checks fail. Gone or private shows after the first failed check;
+  request limits, no connection and the rest after two hours. Only one word for it is stored.
   ([#94](https://github.com/Ochsyp/youtube-manager/pull/94))
 - A failed download says when the worker had no connection to YouTube, instead of showing yt-dlp's
   error line.
