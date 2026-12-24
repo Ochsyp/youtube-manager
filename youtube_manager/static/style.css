@@ -275,6 +275,11 @@ input[type=checkbox], input[type=radio] {
 .notice.refused { border-color: var(--fail); color: var(--fail); }
 .notice.warn { padding-right: 16px; border: 0; background: var(--warn); color: var(--warn-ink); }
 
+/* The free disk space: a quiet line below the lists, or a warning above them. */
+.space { font-variant-numeric: tabular-nums; }
+.space:not(.notice) { color: var(--muted); }
+.space.notice { margin-block: 0 28px; padding-block: 12px; }
+
 
 /* ---------- The address, on the start page and Subscriptions ---------- */
 

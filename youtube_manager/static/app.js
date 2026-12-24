@@ -168,6 +168,7 @@ function timeLimit(ms) {
 // Asks `endpoint`?since=<latest> every `interval` ms whether something changed, and calls onUpdate
 // with the answer when it did, or every time with alwaysUpdate. onUpdate returns false when it
 // could not show the change, which is then asked for again. `limit` is how long one answer may take.
+// `isOld`, when set, says of an answer without a change whether the page still shows something else.
 class PollingManager {
     constructor(endpoint, interval, onUpdate, alwaysUpdate = false, limit = 10000) {
         this.endpoint = endpoint;
@@ -176,6 +177,7 @@ class PollingManager {
         this.alwaysUpdate = alwaysUpdate;
         this.limit = limit;
         this.latestTimestamp = null;
+        this.isOld = null;
         this.timer = null;
         this.asking = false;
         this.failures = 0;
@@ -222,7 +224,7 @@ class PollingManager {
 
         const data = await response.json();
         const first = !this.latestTimestamp && data.latest;
-        if (data.changed || first || this.alwaysUpdate) {
+        if (data.changed || first || this.alwaysUpdate || this.isOld?.(data)) {
             if (await this.onUpdate(data) === false) return false;
         }
         if (data.latest) this.latestTimestamp = data.latest;
@@ -286,6 +288,8 @@ function followQueue(latest, interval) {
         swapSection(container, await response.text());
         return true;
     });
+    // The free disk space changes without any download.
+    poller.isOld = (data) => data.space !== (container.querySelector('[data-space]')?.dataset.space ?? '');
     if (latest) poller.setLatestTimestamp(latest);
     poller.start();
 }
