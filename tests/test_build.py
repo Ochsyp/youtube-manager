@@ -24,7 +24,7 @@ from youtube_manager import worker
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-URL = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
+URL = 'https://www.youtube.com/watch?v=exampleVid1'
 
 # The bgutil provider under its service name in compose.example.yaml.
 POT_PROVIDER_URL = 'http://bgutil-provider:4416'

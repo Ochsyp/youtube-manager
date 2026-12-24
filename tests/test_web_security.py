@@ -18,7 +18,7 @@ from conftest import APP_ORIGIN
 from youtube_manager.app import SecurityHeaders, app, load_allowed_hosts, templates
 from youtube_manager.database import Download, Subscription
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 ADD_FORM = {'url': f'https://www.youtube.com/watch?v={VIDEO_ID}', 'request_type': 'video'}
 REFUSED_TEXT = 'Cross-origin request refused'
 DEFAULT_HOSTS = ['youtube-manager', 'localhost', '127.0.0.1']
@@ -272,8 +272,8 @@ def test_js_values_rendered_with_tojson(client, make_job):
         form['onsubmit'] for form in parser.forms if form.get('action') == '/history/redownload-all'
     ]
     assert onsubmit == [
-        'return confirm("Refresh the details of 1 download, on every page of the history '
-        'and with every video of a playlist?");'
+        "return confirm('Refresh the details of every download that has a file, on all pages of "
+        "the history? Nothing else is downloaded.');"
     ]
 
     # A value that would end the string, the attribute or the script comes out escaped.

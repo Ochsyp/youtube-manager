@@ -15,7 +15,7 @@ import sqlite3
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import Annotated, NamedTuple, Optional
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import func, not_, or_
 from sqlalchemy.exc import IntegrityError
@@ -28,6 +28,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from pydantic import Field
 from sqlalchemy.orm import aliased, joinedload, selectinload
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -54,6 +55,7 @@ from youtube_manager.jobstate import (
     HISTORY_STATUSES,
     LASTING_CHECK_PROBLEMS,
     MAX_AUTO_RETRIES,
+    PARENT_REQUEST_TYPES,
     QUEUE_STATUSES,
     QUEUED_OR_EXPANDING,
     SKIPPED_STATUS,
@@ -65,6 +67,7 @@ from youtube_manager.jobstate import (
     compute_effective_status,
     display_speed,
     format_children_summary,
+    has_details_to_refresh,
     has_files,
     is_deletable,
     is_in_progress,
@@ -80,6 +83,7 @@ from youtube_manager.jobstate import (
     running_video,
     settle_parent,
     stopped_by_limit,
+    videos_to_refresh,
     stopped_reason,
     summarize_children,
     video_position,
@@ -127,6 +131,10 @@ FLASH_COOKIE_NAME = 'flash_message'
 
 # How many of the last day's finished downloads the start page lists; History has them all.
 FINISHED_SHOWN = 5
+
+# The id of a row as a request names it. SQLite keeps 64 bits, and a larger number would fail in the
+# query, so it is refused with 422 as any other text that is no id.
+RowId = Annotated[int, Field(ge=0, le=2**63 - 1)]
 
 # History grows without bound, so the page renders a slice of it at a time.
 HISTORY_PAGE_SIZE = 50
@@ -333,9 +341,9 @@ def downloads_text(count: int) -> str:
     return f"{count} download{'' if count == 1 else 's'}"
 
 
-# How many of a selection were left alone, as an end of a sentence.
-def left_alone_text(count: int) -> str:
-    return f"{count} still in progress {'was' if count == 1 else 'were'} left alone"
+# How many of a selection were left alone and why, as an end of a sentence.
+def left_alone_text(count: int, why: str = 'still in progress') -> str:
+    return f"{count} {why} {'was' if count == 1 else 'were'} left alone"
 
 
 # Renders `name` with the message the last response left as `flash`, then drops the cookie so the
@@ -388,10 +396,11 @@ def latest_job_timestamp(job: Download) -> Optional[datetime]:
 
 # The newest timestamp across one job or a list of them -- the baseline a page sends back as
 # `since`. With include_children it reads job.children, so the rows must still be attached or
-# eager-loaded. None when nothing carries a timestamp at all.
+# eager-loaded. `until` leaves out later ones (is_changed). None when nothing carries a timestamp.
 def compute_latest_timestamp(
     jobs: Download | list[Download],
     include_children: bool = True,
+    until: Optional[datetime] = None,
 ) -> Optional[datetime]:
     job_list = [jobs] if isinstance(jobs, Download) else jobs
 
@@ -400,7 +409,16 @@ def compute_latest_timestamp(
         for job in job_list:
             timestamps.extend(latest_job_timestamp(child) for child in job.children)
 
-    return max((t for t in timestamps if t is not None), default=None)
+    known = (t for t in timestamps if t is not None and (until is None or t <= until))
+    return max(known, default=None)
+
+
+# Whether something changed since the baseline a page sent. `latest` leaves out rows dated later than
+# now, which a clock set back leaves behind: every new change is dated earlier and would go unseen
+# behind them. A page may still hold such a date itself, so any difference counts, not a later time.
+def is_changed(latest: Optional[datetime], since: Optional[str]) -> bool:
+    since_dt = parse_iso_datetime(since)
+    return latest is not None and since_dt is not None and latest != since_dt
 
 
 # A stored time as UTC in ISO 8601, for the `datetime` of a <time> element; static/app.js turns it
@@ -648,6 +666,7 @@ templates.env.globals['compute_effective_status'] = compute_effective_status
 templates.env.globals['format_children_summary'] = format_children_summary
 templates.env.globals['display_speed'] = display_speed
 templates.env.globals['has_files'] = has_files
+templates.env.globals['videos_to_refresh'] = videos_to_refresh
 templates.env.globals['is_deletable'] = is_deletable
 templates.env.globals['is_in_progress'] = is_in_progress
 templates.env.globals['is_retriable'] = is_retriable
@@ -1058,7 +1077,7 @@ def favicon():
 @app.get('/')
 def index(request: Request):
     context = queue_context()
-    last_update = compute_latest_timestamp(context['jobs'], include_children=False)
+    last_update = compute_latest_timestamp(context['jobs'], include_children=False, until=utcnow())
 
     return render_template(
         request,
@@ -1097,7 +1116,7 @@ def add(url: str = Form(...), request_type: str = Form(...)):
 
 # POST /retry/{job_id}: requeues that job's failed/cancelled work, then back to the dashboard.
 @app.post('/retry/{job_id}')
-def retry(job_id: int):
+def retry(job_id: RowId):
     message = retry_job(job_id)
     return redirect_with_flash('/', message)
 
@@ -1105,7 +1124,7 @@ def retry(job_id: int):
 # POST /cancel/{job_id}: requests cancellation of the job if it is still in progress, and returns
 # to the dashboard with no message, whether or not the id matched a row.
 @app.post('/cancel/{job_id}')
-def cancel(job_id: int):
+def cancel(job_id: RowId):
     cancel_job(job_id)
     return redirect_with_flash('/')
 
@@ -1337,7 +1356,7 @@ def add_subscription(
     subscription_type: str = Form(...),
     backfill_existing: str = Form('true'),
 ):
-    if not validate_request_type(subscription_type):
+    if subscription_type not in PARENT_REQUEST_TYPES:
         return redirect_refused('/subscriptions', 'Invalid subscription type.')
 
     # backfill_existing arrives as the form's string, so it is compared rather than cast --
@@ -1392,7 +1411,7 @@ def add_subscription(
 # POST /subscriptions/delete/{id}: drops the subscription row, reporting success even when the id
 # matched nothing.
 @app.post('/subscriptions/delete/{subscription_id}')
-def delete_subscription_route(subscription_id: int):
+def delete_subscription_route(subscription_id: RowId):
     remove_subscription(subscription_id)
 
     return redirect_with_flash('/subscriptions', 'Subscription deleted. What it downloaded stays.')
@@ -1401,7 +1420,7 @@ def delete_subscription_route(subscription_id: int):
 # Paused subscriptions are never checked for new videos, but keep their history
 # and settings.
 @app.post('/subscriptions/{subscription_id}/toggle-enabled')
-def toggle_subscription_enabled(subscription_id: int):
+def toggle_subscription_enabled(subscription_id: RowId):
     with Session() as db:
         sub = db.get(Subscription, subscription_id)
         if not sub:
@@ -1446,7 +1465,7 @@ def check_again_refusal(sub: Subscription) -> Optional[str]:
 # It looks for one between two jobs (worker.check_subscriptions). A second request while one waits
 # changes nothing.
 @app.post('/subscriptions/{subscription_id}/check-now')
-def check_subscription_now(subscription_id: int):
+def check_subscription_now(subscription_id: RowId):
     with Session() as db:
         sub = db.get(Subscription, subscription_id)
         if not sub:
@@ -1474,7 +1493,7 @@ def check_subscription_now(subscription_id: int):
 # worker.check_subscriptions), so flipping it later does nothing on its own, and the page offers it
 # only before that scan. "Get older videos now" below, which sets it too, queues what was skipped.
 @app.post('/subscriptions/{subscription_id}/toggle-backfill')
-def toggle_subscription_backfill(subscription_id: int):
+def toggle_subscription_backfill(subscription_id: RowId):
     with Session() as db:
         sub = db.get(Subscription, subscription_id)
         if not sub:
@@ -1490,7 +1509,7 @@ def toggle_subscription_backfill(subscription_id: int):
 # (worker.check_subscriptions). Queues nothing itself, and changes nothing for a disabled
 # subscription, which is never checked.
 @app.post('/subscriptions/{subscription_id}/backfill-now')
-def backfill_subscription_now(subscription_id: int):
+def backfill_subscription_now(subscription_id: RowId):
     with Session() as db:
         sub = db.get(Subscription, subscription_id)
         if not sub:
@@ -1542,7 +1561,7 @@ def job_log_tail(job: Download) -> Optional[str]:
 # GET /job/{job_id}: the job detail page, with the tail of its log and the baseline its poller
 # compares against. A missing job redirects to / instead of rendering.
 @app.get('/job/{job_id}')
-def job_details(request: Request, job_id: int):
+def job_details(request: Request, job_id: RowId):
     with Session() as db:
         job = load_job(db, job_id)
 
@@ -1553,7 +1572,7 @@ def job_details(request: Request, job_id: int):
 
     # The baseline covers the children too, so a playlist page keeps repolling while only its
     # children are moving.
-    latest = compute_latest_timestamp(job, include_children=True)
+    latest = compute_latest_timestamp(job, until=utcnow())
 
     # Rendered with the session already closed; load_job()'s eager loading is what makes the
     # template's job.children and job.parent reads safe here.
@@ -1596,22 +1615,30 @@ def reset_for_redownload(db, target: Download, status: Optional[str] = None) -> 
     return bool(reset)
 
 
-# Queue a redownload for one job in the caller's transaction, cascading to its children when it is
-# a playlist/channel parent. Refused, changing nothing and returning False, while the job is in
-# progress (jobstate.is_in_progress) or once the worker has changed it since this request read it.
-def request_job_redownload(db, job: Download) -> bool:
-    if is_in_progress(job):
+# Queue a refresh of one job in the caller's transaction, for a playlist or channel of the videos
+# that videos_to_refresh() names; `alone` as there. Refused, changing nothing and returning False,
+# with nothing to refresh, while the job is in progress (jobstate.is_in_progress) or once the worker
+# has changed it since this request read it.
+def request_job_redownload(db, job: Download, alone: bool = False) -> bool:
+    videos = videos_to_refresh(job, alone)
+    if is_in_progress(job) or not videos:
         return False
 
-    # The parent goes first and decides for the whole hierarchy. It owns no file, so it is sent to
-    # 'redownload' outright; its empty filename would send it to 'queued' instead.
-    if not reset_for_redownload(db, job, 'redownload' if job.children else None):
+    if not job.children:
+        requested = reset_for_redownload(db, job)
+    elif job.status in ('cancelled', 'deleted') and any(map(has_details_to_refresh, videos)):
+        # The list was cancelled or removed as a whole, and that stands (jobstate.settle_parent):
+        # reset, it would settle as failed, and auto-retry would fetch its failed videos after all.
+        requested = any([reset_for_redownload(db, video) for video in videos])
+    else:
+        # The parent goes first and decides for the whole hierarchy. It owns no file, so it is sent
+        # to 'redownload' outright; its empty filename would send it to 'queued' instead.
+        requested = reset_for_redownload(db, job, 'redownload')
+        if requested:
+            for video in videos:
+                reset_for_redownload(db, video)
+    if not requested:
         return False
-
-    # Reset every child, or the worker only redoes the parent's bookkeeping and
-    # no video is actually fetched again.
-    for child in job.children:
-        reset_for_redownload(db, child)
 
     job.log = (job.log or '') + 'Redownload requested by user\n'
     return True
@@ -1620,21 +1647,33 @@ def request_job_redownload(db, job: Download) -> bool:
 # The flash for a redownload refused while the job is in progress.
 REDOWNLOAD_REFUSED_MESSAGE = 'Still in progress. Its details can be refreshed once it has stopped.'
 
+# The flash for a playlist or channel none of whose videos was downloaded.
+NOTHING_TO_REFRESH_MESSAGE = 'None of its videos has a file, so there are no details to refresh.'
 
-# Flash wording for a redownload of several jobs; the "left alone" clause appears only when some
-# were refused as still in progress.
-def describe_redownload(requested: int, in_progress: int) -> str:
+
+# Queue a refresh of several jobs in the caller's transaction and return the flash for it, which also
+# says how many were left alone and why.
+def request_redownloads(db, jobs: list[Download]) -> str:
+    wanted = [job for job in jobs if is_in_progress(job) or videos_to_refresh(job)]
+    requested = sum(request_job_redownload(db, job) for job in wanted)
+    left_out = len(jobs) - len(wanted)
+    in_progress = len(wanted) - requested
+
+    parts = [
+        f'Refreshing the details of {downloads_text(requested)}.' if requested
+        else 'No details to refresh.'
+    ]
     if in_progress:
-        return (
-            f'Refreshing the details of {downloads_text(requested)}. {left_alone_text(in_progress)}.'
-        )
-    return f'Refreshing the details of {downloads_text(requested)}.'
+        parts.append(f'{left_alone_text(in_progress)}.')
+    if left_out:
+        parts.append(f"{left_alone_text(left_out, 'cancelled or without a file')}.")
+    return ' '.join(parts)
 
 
-# POST /job/{job_id}/redownload: queues a fresh fetch for the job and its children, then back to
-# the job page; refused with a flash while the job is in progress.
+# POST /job/{job_id}/redownload: queues a refresh of the job, or a download of it when it has no
+# file, then back to the job page; refused with a flash while it is in progress or a list has nothing.
 @app.post('/job/{job_id}/redownload')
-def request_redownload(job_id: int):
+def request_redownload(job_id: RowId):
     with Session() as db:
         job = load_job(db, job_id)
         if not job:
@@ -1642,9 +1681,12 @@ def request_redownload(job_id: int):
 
         # The stored id, so nothing from the request ends up in the redirect.
         page = f'/job/{job.id}'
-        requested = request_job_redownload(db, job)
+        nothing = not is_in_progress(job) and not videos_to_refresh(job, alone=True)
+        requested = request_job_redownload(db, job, alone=True)
         db.commit()
 
+    if nothing:
+        return redirect_refused(page, NOTHING_TO_REFRESH_MESSAGE)
     if not requested:
         return redirect_refused(page, REDOWNLOAD_REFUSED_MESSAGE)
     return redirect_with_flash(page, 'Refreshing the details.')
@@ -1652,7 +1694,7 @@ def request_redownload(job_id: int):
 
 # POST /job/{job_id}/delete: removes the job's files, keeping the row as 'deleted'.
 @app.post('/job/{job_id}/delete')
-def delete_job_route(job_id: int):
+def delete_job_route(job_id: RowId):
     message = delete_job(job_id)
     # A deleted job leaves both the queue and history views, so land on history
     # whichever page triggered this.
@@ -1673,11 +1715,13 @@ def safe_return_path(path: str) -> str:
         return '/'
 
     page = parse_qs(parsed.query).get('page', [''])[0]
-    return f'{parsed.path}?page={int(page)}' if page.isdigit() and int(page) > 1 else parsed.path
+    # int() refuses a superscript two, which isdigit() takes, and thousands of digits.
+    number = int(page) if page.isdecimal() and len(page) < 10 else 1
+    return f'{parsed.path}?page={number}' if number > 1 else parsed.path
 
 
-# POST /history/redownload-all: queues a fresh fetch for every entry the history view lists, in
-# one session and one commit, leaving alone any that went back into progress meanwhile.
+# POST /history/redownload-all: queues a refresh of every entry the history view lists that has a
+# file, in one session and one commit, leaving alone any that went back into progress meanwhile.
 @app.post('/history/redownload-all')
 def redownload_all():
     # Reuse the history query so the button acts on every entry that view lists, which is
@@ -1686,25 +1730,16 @@ def redownload_all():
 
     with Session() as db:
         jobs = load_jobs(db, job_ids)
-
-        # Same path the per-job button uses.
-        requested = 0
-        for job in jobs:
-            if request_job_redownload(db, job):
-                requested += 1
-
+        message = request_redownloads(db, jobs) if jobs else 'The history is empty.'
         db.commit()
-        count = len(jobs)
 
-    if not count:
-        return redirect_with_flash('/history', 'The history is empty.')
-    return redirect_with_flash('/history', describe_redownload(requested, count - requested))
+    return redirect_with_flash('/history', message)
 
 
 # GET /job/{job_id}/log: the whole log for one job on its own page. A missing job still renders
 # the page, with "Download not found." where the log would be.
 @app.get('/job/{job_id}/log')
-def view_job_log(request: Request, job_id: int):
+def view_job_log(request: Request, job_id: RowId):
     with Session() as db:
         job = load_job(db, job_id)
 
@@ -1713,7 +1748,7 @@ def view_job_log(request: Request, job_id: int):
             'job': None, 'log_content': 'Download not found.', 'job_last_update': None,
         })
 
-    job_last_update = compute_latest_timestamp(job, include_children=True)
+    job_last_update = compute_latest_timestamp(job, until=utcnow())
 
     return render_template(request, 'log.html', {
         'job': job,
@@ -1782,7 +1817,7 @@ NOTHING_SELECTED_MESSAGE = 'Nothing was selected.'
 
 # POST /bulk/retry: requeues the failed/cancelled work in every selected job.
 @app.post('/bulk/retry')
-def bulk_retry(job_ids: list[int] = Form(default=[]), return_to: str = Form('/')):
+def bulk_retry(job_ids: list[RowId] = Form(default=[]), return_to: str = Form('/')):
     with Session() as db:
         jobs = load_jobs(db, job_ids)
         count = sum(1 for job in jobs if requeue_job(job))
@@ -1797,7 +1832,7 @@ def bulk_retry(job_ids: list[int] = Form(default=[]), return_to: str = Form('/')
 # POST /bulk/cancel: requests cancellation of every selected job still in progress; the rest of
 # a selection has stopped already and is left alone.
 @app.post('/bulk/cancel')
-def bulk_cancel(job_ids: list[int] = Form(default=[]), return_to: str = Form('/')):
+def bulk_cancel(job_ids: list[RowId] = Form(default=[]), return_to: str = Form('/')):
     with Session() as db:
         jobs = load_jobs(db, job_ids)
         cancelled = sum(1 for job in jobs if request_job_cancel(job))
@@ -1806,24 +1841,19 @@ def bulk_cancel(job_ids: list[int] = Form(default=[]), return_to: str = Form('/'
     return redirect_with_flash(safe_return_path(return_to), message)
 
 
-# POST /bulk/redownload: queues a fresh fetch for every selected job not still in progress.
+# POST /bulk/redownload: queues a refresh of every selected job that has a file and has stopped.
 @app.post('/bulk/redownload')
-def bulk_redownload(job_ids: list[int] = Form(default=[]), return_to: str = Form('/')):
+def bulk_redownload(job_ids: list[RowId] = Form(default=[]), return_to: str = Form('/')):
     with Session() as db:
         jobs = load_jobs(db, job_ids)
-        requested = 0
-        for job in jobs:
-            if request_job_redownload(db, job):
-                requested += 1
+        message = request_redownloads(db, jobs) if jobs else NOTHING_SELECTED_MESSAGE
         db.commit()
-        count = len(jobs)
-    message = describe_redownload(requested, count - requested) if count else NOTHING_SELECTED_MESSAGE
     return redirect_with_flash(safe_return_path(return_to), message)
 
 
 # POST /bulk/delete: removes the files for every selected job, skipping any still active.
 @app.post('/bulk/delete')
-def bulk_delete(job_ids: list[int] = Form(default=[]), return_to: str = Form('/history')):
+def bulk_delete(job_ids: list[RowId] = Form(default=[]), return_to: str = Form('/history')):
     with Session() as db:
         # Every row is loaded before the first file goes, so nothing here re-queries mid-loop
         # and autoflushes -- that would open the write transaction and hold it across the
@@ -1863,14 +1893,13 @@ def api_queue(since: Optional[str] = None):
     # an updated_at since schema version 2, and every write moves it, through the column's
     # onupdate.
     with Session() as db:
-        latest_update = normalize_datetime(db.query(func.max(Download.updated_at)).scalar())
-    since_dt = parse_iso_datetime(since)
-    changed = bool(since_dt and latest_update and latest_update > since_dt)
+        latest = db.query(func.max(Download.updated_at)).filter(Download.updated_at <= utcnow())
+        latest_update = normalize_datetime(latest.scalar())
     space = free_space()
 
     return JSONResponse(
         {
-            'changed': changed,
+            'changed': is_changed(latest_update, since),
             'latest': latest_update.isoformat() if latest_update else None,
             'space': space.text if space else '',
         }
@@ -1888,7 +1917,7 @@ def api_queue_section(request: Request):
 # GET /api/job/{job_id}: whether this job changed since `since`, plus the fields the job page
 # updates in place. 404 with changed=False once the row is gone.
 @app.get('/api/job/{job_id}')
-def api_job(job_id: int, since: Optional[str] = None):
+def api_job(job_id: RowId, since: Optional[str] = None):
     with Session() as db:
         job = load_job(db, job_id)
 
@@ -1898,15 +1927,13 @@ def api_job(job_id: int, since: Optional[str] = None):
     # The job page's poller compares the last update timestamp of the job and all its children
     # against the last poll's timestamp, so a parent whose own status lags behind an active child
     # still shows as changed. The page then fetches the /section partial to swap in.
-    latest_update = compute_latest_timestamp(job, include_children=True)
-    since_dt = parse_iso_datetime(since)
-    changed = bool(latest_update and since_dt and latest_update > since_dt)
+    latest_update = compute_latest_timestamp(job, until=utcnow())
 
     # Status, error, progress and speed ride along with the answer, so a poll that only moves a
     # progress bar updates from this response without fetching the /section partial at all.
     return JSONResponse(
         {
-            'changed': changed,
+            'changed': is_changed(latest_update, since),
             'latest': latest_update.isoformat() if latest_update else None,
             'status': compute_effective_status(job),
             'error': job.error,
@@ -1919,7 +1946,7 @@ def api_job(job_id: int, since: Optional[str] = None):
 # GET /api/job/{job_id}/section: the job's content block as a fragment for the job page's poller
 # to swap in; 404 JSON when the row is gone.
 @app.get('/api/job/{job_id}/section')
-def api_job_section(request: Request, job_id: int):
+def api_job_section(request: Request, job_id: RowId):
     with Session() as db:
         job = load_job(db, job_id)
 
@@ -1936,7 +1963,7 @@ def api_job_section(request: Request, job_id: int):
 # Carries the whole log, so the log page's poller renders straight from this response rather
 # than fetching it a second time.
 @app.get('/api/job/{job_id}/log')
-def api_job_log(job_id: int, since: Optional[str] = None):
+def api_job_log(job_id: RowId, since: Optional[str] = None):
     with Session() as db:
         job = load_job(db, job_id)
 
@@ -1945,13 +1972,11 @@ def api_job_log(job_id: int, since: Optional[str] = None):
 
     # Change detection as in /api/job/{job_id}, except the log travels with this response, so the
     # page renders from it instead of fetching a partial.
-    latest_update = compute_latest_timestamp(job, include_children=True)
-    since_dt = parse_iso_datetime(since)
-    changed = bool(latest_update and since_dt and latest_update > since_dt)
+    latest_update = compute_latest_timestamp(job, until=utcnow())
 
     return JSONResponse(
         {
-            'changed': changed,
+            'changed': is_changed(latest_update, since),
             'latest': latest_update.isoformat() if latest_update else None,
             'log_content': job.log or '',
         }
