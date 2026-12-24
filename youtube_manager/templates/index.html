@@ -5,7 +5,6 @@
    string when no job carries a timestamp yet. #}
 
 {% block title %}Downloads{% endblock %}
-{% block main_class %}{% endblock %}
 
 {# A refused address is answered at its field below, not in a banner. #}
 {% block flash %}{% if not (flash and flash.refused and flash.kind) %}{{ super() }}{% endif %}{% endblock %}
@@ -15,7 +14,7 @@
 {# data-kinds is what app.js picks the kind of a pasted address by. The kind must still match what
    the address is: /add refuses a mismatch rather than guessing, since a watch address with a list
    can be read either way. #}
-<form id="add-form" class="add" action="/add" method="post" data-kinds="{{ KIND_PATTERNS | tojson | forceescape }}">
+<form id="add-form" class="add" action="/add" method="post" data-kinds="{{ KIND_PATTERNS | tojson | forceescape }}" data-kind-field="request_type" data-busy="Adding…">
     <h1><label for="url">Paste a YouTube address</label></h1>
     <input id="url" class="address" type="text" name="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://www.youtube.com/…" value="{{ (flash.address or '') if flash else '' }}" required
            {%- if refusal %} aria-invalid="true" aria-describedby="url-why" autofocus{% endif %}>
@@ -34,15 +33,11 @@
    outside, so a refresh leaves a selection alone; tabindex lets app.js put the keyboard here when
    the button it was on is gone. #}
 {% include "partials/bulk_form.html" %}
-<p id="queue-news" class="visually-hidden" role="status"></p>
-<div id="queue-content" tabindex="-1">
+<p id="news" class="visually-hidden" role="status"></p>
+<div id="queue-content" class="selectable" tabindex="-1">
     {% include "partials/queue_section.html" %}
 </div>
-<div class="bulk-bar" role="group" aria-label="Selected downloads">
-    <span id="bulk-count" role="status">Tick the ones you want</span>
-    {% include "partials/bulk_action_buttons.html" %}
-    <button type="button" class="quiet stop-selecting" onclick="setSelecting(false)">Stop selecting</button>
-</div>
+{% include "partials/bulk_bar.html" %}
 
 <script>
     // Every 5 s /api/queue is asked only whether anything changed; the lists are fetched when it has.

@@ -1,0 +1,18 @@
+{# The bar that acts on every ticked row, on the start page and in the history. Stands right after the
+   element with class `selectable` that holds the rows, and shows while app.js's setSelecting() is
+   on. Each button names #bulk-form (partials/bulk_form.html on the same page) and starts hidden;
+   updateBulkActionButtons() shows those a ticked row would be affected by. `select_all` words the
+   button that ticks every row on the page. #}
+<div class="bulk-bar" role="group" aria-label="Selected downloads">
+    <span id="bulk-count" role="status">Tick the ones you want</span>
+    <button type="submit" id="bulk-retry-btn" form="bulk-form" formaction="/bulk/retry" hidden
+            onclick="return confirm('Retry the selected downloads?');">Retry</button>
+    <button type="submit" id="bulk-cancel-btn" form="bulk-form" formaction="/bulk/cancel" hidden
+            onclick="return confirm('Cancel the selected downloads?');">Cancel downloads</button>
+    <button type="submit" id="bulk-redownload-btn" form="bulk-form" formaction="/bulk/redownload" hidden
+            onclick="return confirm('Refresh the details of the selected downloads?');">Refresh details</button>
+    <button type="submit" id="bulk-delete-btn" form="bulk-form" formaction="/bulk/delete" class="danger" hidden
+            onclick="return confirmBulkDelete();">Remove</button>
+    <button type="button" class="quiet select-all" onclick="selectAllRows()">{{ select_all | default('Select all') }}</button>
+    <button type="button" class="quiet" onclick="setSelecting(false)">Stop selecting</button>
+</div>

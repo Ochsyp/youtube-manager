@@ -1,113 +1,113 @@
 {% extends "base.html" %}
 
-{# Subscriptions page (GET /subscriptions): the add form, then one row per existing subscription.
-   Requires `subscriptions`; each row reads id, subscription_type, url, enabled, backfill_existing
-   and last_checked. Every control below posts and redirects back here -- none of this polls. #}
-
-{% block title %}Subscriptions{% endblock %}
+{# Subscriptions page (GET /subscriptions): the address field, then one row per subscription. Requires
+   `subscriptions` (app.SubscriptionRow) and `check_minutes`, how often the worker checks. Every
+   control posts and comes back here; nothing polls. #}
 
 {% import "partials/job_actions.html" as actions %}
 
+{% block title %}Subscriptions{% endblock %}
+
+{# A refused address is answered at its field below, not in a banner. #}
+{% block flash %}{% if not (flash and flash.refused and flash.kind) %}{{ super() }}{% endif %}{% endblock %}
+
 {% block content %}
-<h1>Subscriptions</h1>
-
-{# Add form is a single row with a text input for the channel/playlist URL, a select for the type,
-   and a submit button. The backfill preference is a pair of radio buttons below the row. #}
-<section>
-    <h2>Add Subscription</h2>
-    <form action="/subscriptions/add" method="post">
-        <div class="form-row">
-            <input type="text" name="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Channel or playlist address" placeholder="Channel or playlist URL" required>
-            <select name="subscription_type" aria-label="What the address is">
-                <option value="channel">Channel</option>
-                <option value="playlist">Playlist</option>
-            </select>
-            <button class="primary">Add</button>
-        </div>
-        <div class="form-row">
-            {# Controls whether the very first scan queues everything the channel/playlist
-               already has, or just records it as a baseline so only videos published after
-               subscribing ever get downloaded. See worker.check_subscriptions. #}
-            <label class="radio-option">
-                <input type="radio" name="backfill_existing" value="true" checked>
-                Download all existing videos
-            </label>
-            <label class="radio-option">
-                <input type="radio" name="backfill_existing" value="false">
-                Only new videos from now on
-            </label>
-        </div>
-    </form>
-</section>
-
-{# The table of existing subscriptions is a single row per subscription, with a button to toggle
-   enabled/disabled, a button to toggle the backfill preference, a button that has the next check
-   queue skipped videos, and a button to delete the subscription. #}
-<section>
-    <h2>Current subscriptions</h2>
-    <div class="scroll" tabindex="0" role="region" aria-label="Current subscriptions">
-    <table>
-        <thead>
-            <tr>
-                <th>Type</th>
-                <th>URL</th>
-                <th>Enabled</th>
-                <th>Backfill</th>
-                <th>Last Checked</th>
-                <th>Action</th>
-            </tr>
-        </thead>
-
-        <tbody>
-            {% for sub in subscriptions %}
-                <tr>
-                    <td>{{ sub.subscription_type }}</td>
-                    <td>{{ sub.url }}</td>
-                    <td>
-                        {# The button is the control, not a label: clicking it submits a toggle. #}
-                        <form action="/subscriptions/{{ sub.id }}/toggle-enabled" method="post">
-                            <button type="submit" class="{{ '' if sub.enabled else 'danger' }}">
-                                {{ 'Enabled' if sub.enabled else 'Disabled' }}
-                            </button>
-                        </form>
-                    </td>
-                    <td>
-                        <div class="row-actions">
-                            {# This preference only governs a first scan, one with no Last Checked
-                               (see worker.check_subscriptions); toggling it after that scan has
-                               already happened has no effect on its own, so "Download existing
-                               now" below is what actually queues anything already skipped. #}
-                            <form action="/subscriptions/{{ sub.id }}/toggle-backfill" method="post">
-                                <button type="submit">
-                                    {{ 'All existing' if sub.backfill_existing else 'Only new' }}
-                                </button>
-                            </form>
-                            {# The only thing that queues skipped videos. It sets the preference to
-                               "All existing" and clears Last Checked; the next check then rescans
-                               in full and queues them in scan order (see
-                               worker.check_subscriptions). A disabled subscription is refused. #}
-                            <form action="/subscriptions/{{ sub.id }}/backfill-now" method="post"
-                                  onsubmit="return confirm('At the next check, queue every video this subscription skipped and set it to All existing?');">
-                                <button type="submit">Download existing now</button>
-                            </form>
-                        </div>
-                    </td>
-                    {# Empty until a scan of this subscription succeeds, and again after "Download
-                       existing now" or a re-baseline at worker start, until the next one does. #}
-                    <td>{{ actions.moment(sub.last_checked) if sub.last_checked else '-' }}</td>
-                    <td>
-                        <form action="/subscriptions/delete/{{ sub.id }}" method="post">
-                            <button type="submit" class="danger" onclick="return confirm('Delete this subscription?');">Delete</button>
-                        </form>
-                    </td>
-                </tr>
-            {% else %}
-                <tr>
-                    <td colspan="6">No subscriptions</td>
-                </tr>
+{% set refusal = flash if flash and flash.refused and flash.kind else none %}
+<form id="add-form" class="add" action="/subscriptions/add" method="post"
+      data-kinds="{{ KIND_PATTERNS | tojson | forceescape }}" data-kind-field="subscription_type" data-busy="Subscribing…">
+    <h1><label for="url">Subscribe to a channel or playlist</label></h1>
+    <input id="url" class="address" type="text" name="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://www.youtube.com/@…" value="{{ (refusal.address or '') if refusal else '' }}" required
+           {%- if refusal %} aria-invalid="true" aria-describedby="url-why" autofocus{% endif %}>
+    <button class="primary">Subscribe</button>
+    {% if refusal %}<p id="url-why" class="why" role="alert">{{ refusal.message }}</p>{% endif %}
+    <div class="choices">
+        <fieldset class="choice">
+            <legend class="visually-hidden">What the address is</legend>
+            {% set picked = 'playlist' if refusal and refusal.kind == 'playlist' else 'channel' %}
+            {% for kind, name in (('channel', 'Channel'), ('playlist', 'Playlist')) %}
+                <label><input type="radio" name="subscription_type" value="{{ kind }}"{{ ' checked' if kind == picked }}><span>{{ name }}</span></label>
             {% endfor %}
-        </tbody>
-    </table>
+        </fieldset>
+        {# Whether the first check queues everything the channel or playlist already has, or only
+           notes it, so that just what comes later is downloaded. See worker.check_subscriptions. #}
+        <fieldset class="choice">
+            <legend class="visually-hidden">Which videos to download</legend>
+            {% set older = not (refusal and refusal.new_only) %}
+            <label><input type="radio" name="backfill_existing" value="true"{{ ' checked' if older }}><span>Older videos too</span></label>
+            <label><input type="radio" name="backfill_existing" value="false"{{ ' checked' if not older }}><span>New videos only</span></label>
+        </fieldset>
     </div>
-</section>
+</form>
+
+{% if subscriptions %}
+    {% set off = subscriptions | selectattr('state', 'equalto', 'off') | list | length %}
+    {% set on = subscriptions | length - off %}
+    <section class="group">
+        <div class="group-head">
+            <h2>{% if on %}{{ on }} checked every {{ check_minutes }} minutes{% if off %}, {{ off }} off{% endif %}{% else %}{{ off }} off{% endif %}</h2>
+        </div>
+        {% if subscriptions | selectattr('state', 'equalto', 'overdue') | list %}
+            <p class="hint">A check waits for a running download. One just switched on waits for its next check. If a check keeps failing, the worker's log says why.</p>
+        {% endif %}
+        <ul class="rows">
+            {% for row in subscriptions %}
+                {% set sub = row.sub %}
+                <li class="{{ 'off' if row.state == 'off' }}">
+                    <div class="text">
+                        {# noreferrer as well as noopener: the target is a third-party page. #}
+                        <a href="{{ sub.url }}" target="_blank" rel="noopener noreferrer">{{ row.name }}</a>
+                        {% if row.address %}<p>{{ row.address }}</p>{% endif %}
+                        {% if row.state == 'overdue' %}
+                            <p class="why">{% if sub.last_checked %}No successful check since {{ actions.moment(sub.last_checked) }}
+                                {%- else %}No successful check yet, added {{ actions.moment(sub.created_at) }}{% endif %}</p>
+                        {% endif %}
+                        {# Each part stays in one piece, so a line on a phone breaks between them. #}
+                        <p>{% if sub.subscription_type == 'playlist' %}<span class="part">Playlist&nbsp;·&nbsp;</span>{% endif %}
+                            {%- if row.state == 'off' %}<span class="part">Off
+                                {%- if sub.last_checked %}. Last checked {{ actions.moment(sub.last_checked) }}
+                                {%- elif not (sub.channel_id or sub.playlist_id) %}. Never checked{% endif %}&nbsp;·&nbsp;</span>
+                            {%- elif row.state == 'checked' %}<span class="part">Checked {{ actions.moment(sub.last_checked) }}&nbsp;·&nbsp;</span>
+                            {%- elif row.state == 'new' %}<span class="part">First check still to come&nbsp;·&nbsp;</span>
+                            {%- endif -%}
+                            <span class="part">{% if row.state == 'asked' %}Older videos come with the next check
+                                {%- elif sub.backfill_existing %}Older videos too
+                                {%- else %}New videos only{% endif %}</span></p>
+                    </div>
+                    <div class="actions">
+                        <form action="/subscriptions/{{ sub.id }}/toggle-enabled" method="post">
+                            <button class="switch" role="switch" aria-checked="{{ 'true' if sub.enabled else 'false' }}" title="{{ 'Switch off' if sub.enabled else 'Switch on' }}" aria-label="Check {{ row.name }} for new videos"><i></i></button>
+                        </form>
+                        {% call actions.menu('subscription-%d-menu' | format(sub.id), 'More actions for ' ~ row.name) %}
+                            {# The only thing that queues videos noted but not downloaded: it clears the
+                               last check, and the next one reads the whole listing again and queues
+                               them in its order (worker.check_subscriptions). The route refuses it for
+                               one that is off or not looked up yet. #}
+                            {% if sub.enabled and (sub.channel_id or sub.playlist_id) and row.state != 'asked' %}
+                                {% set question = 'Download every older video of “' ~ row.name ~ '” that is not downloaded yet? They are queued at the next check.' %}
+                                <form action="/subscriptions/{{ sub.id }}/backfill-now" method="post" onsubmit='return confirm({{ question | tojson }});'>
+                                    <button>Get older videos now</button>
+                                </form>
+                            {% endif %}
+                            {# Governs a first check alone, so it is offered only while one is to come. #}
+                            {% if not sub.last_checked %}
+                                <form action="/subscriptions/{{ sub.id }}/toggle-backfill" method="post">
+                                    <button>{{ 'Change to new videos only' if sub.backfill_existing else 'Change to older videos too' }}</button>
+                                </form>
+                            {% endif %}
+                            {% set question = 'Delete the subscription to “' ~ row.name ~ '”? What it downloaded stays.' %}
+                            <form action="/subscriptions/delete/{{ sub.id }}" method="post" onsubmit='return confirm({{ question | tojson }});'>
+                                <button class="danger">Delete subscription</button>
+                            </form>
+                        {% endcall %}
+                    </div>
+                </li>
+            {% endfor %}
+        </ul>
+    </section>
+{% else %}
+    <section class="group empty">
+        <h2>You have no subscriptions yet</h2>
+        <p>Paste the address of a channel or playlist above. Its new videos are then downloaded by themselves.</p>
+    </section>
+{% endif %}
 {% endblock %}

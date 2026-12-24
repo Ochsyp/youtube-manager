@@ -1,6 +1,5 @@
 /* The look of every page: light or dark as the device is set, in one column that fits a phone.
-   Sizes, colours and corners come from the variables below; no page sets its own. The last
-   section dresses the pages that still use tables. */
+   Sizes, colours and corners come from the variables below; no page sets its own. */
 
 :root {
     color-scheme: light dark;
@@ -140,10 +139,11 @@ nav a {
     color: var(--muted);
     text-decoration: none;
 }
-nav a:hover { background: var(--hover); color: var(--ink); }
+nav a:not([aria-current]):hover { background: var(--hover); color: var(--ink); }
 nav a[aria-current] {
     border-radius: 0;
-    box-shadow: inset 0 -3px var(--accent);
+    /* A bar, not an inset shadow, which can leave a hairline at the side on a scaled display. */
+    background: linear-gradient(var(--accent), var(--accent)) bottom / 100% 3px no-repeat;
     color: var(--ink);
     font-weight: 600;
 }
@@ -182,7 +182,7 @@ button.quiet {
 button.quiet:hover { background: var(--hover); }
 button.danger { color: var(--fail); }
 
-input[type=text], select {
+input[type=text] {
     min-height: 44px;
     min-width: 0;
     padding: 0 14px;
@@ -276,7 +276,7 @@ input[type=checkbox], input[type=radio] {
 .notice.warn { padding-right: 16px; border: 0; background: var(--warn); color: var(--warn-ink); }
 
 
-/* ---------- Start page: the address ---------- */
+/* ---------- The address, on the start page and Subscriptions ---------- */
 
 .add {
     display: grid;
@@ -290,9 +290,10 @@ input[type=checkbox], input[type=radio] {
 .add .primary { grid-column: 2; min-height: 56px; padding: 0 26px; font-size: 1.05rem; }
 .add .why { color: var(--fail); }
 .add .choice { justify-self: start; }
+.choices { display: flex; flex-wrap: wrap; gap: 10px; }
 
 
-/* ---------- Start page: what runs ---------- */
+/* ---------- The running download ---------- */
 
 .now {
     display: grid;
@@ -337,7 +338,7 @@ input[type=checkbox], input[type=radio] {
 .offline .now { filter: grayscale(1); opacity: .75; }
 
 
-/* ---------- Start page: the lists ---------- */
+/* ---------- Lists ---------- */
 
 .group { margin-bottom: 32px; }
 .group-head {
@@ -368,7 +369,30 @@ input[type=checkbox], input[type=radio] {
 .rows p { color: var(--muted); font-size: .94rem; }
 .rows p.why { color: var(--fail); }
 .rows time { color: var(--muted); }
+.rows .why time { color: inherit; }
+.rows .part { display: inline-block; }
+.rows .number { flex: none; min-width: calc(var(--digits, 2) * 1ch); color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.rows .off .text > a { color: var(--muted); }
+.rows .when { font-size: 1rem; white-space: nowrap; }
 .actions { display: flex; align-items: center; gap: 4px; }
+.hint { margin-bottom: 12px; color: var(--muted); }
+
+/* On or off, sent as soon as it is pressed. The target is taller than what is drawn. */
+.switch { width: 52px; min-height: 44px; padding: 0; border: 0; background: none; }
+.switch:hover { background: none; }
+.switch i { position: relative; width: 44px; height: 26px; border-radius: 13px; background: var(--edge); }
+.switch i::after {
+    content: "";
+    position: absolute;
+    left: 3px;
+    top: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--surface);
+}
+.switch[aria-checked=true] i { background: var(--accent); }
+.switch[aria-checked=true] i::after { left: 21px; }
 
 .empty {
     padding: 36px 24px;
@@ -376,8 +400,71 @@ input[type=checkbox], input[type=radio] {
     background: var(--sunk);
     text-align: center;
 }
+.empty:first-child { margin-top: 24px; }
+.empty h1 { margin-bottom: 6px; }
 .empty h2 { margin-bottom: 6px; font-size: 1.25rem; }
 .empty a { color: var(--accent); }
+
+
+/* ---------- The head of a page, and turning pages ---------- */
+
+.page-title { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 28px 0 16px; }
+.page-title .actions { margin-right: -12px; }
+.pager { justify-content: flex-start; align-items: center; gap: 8px; margin: 24px 0 0; }
+.pager span { margin-right: auto; color: var(--muted); }
+.up {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+    margin: 12px 0 4px -5px;
+    color: var(--muted);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+.up svg { flex: none; }
+.up:hover { color: var(--ink); text-decoration: underline; }
+
+
+/* ---------- A download and its log ---------- */
+
+.up + h1 { margin-top: 4px; margin-bottom: 16px; overflow-wrap: anywhere; }
+#job-content:focus { outline: 0; }
+.verdict {
+    margin-bottom: 28px;
+    padding: 20px 24px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-large);
+    background: var(--surface);
+}
+.verdict h2 { font-size: 1.2rem; overflow-wrap: anywhere; }
+.verdict h2.why { color: var(--fail); }
+.verdict p { margin-top: 4px; }
+.verdict .actions { flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.verdict form:has(.danger) { margin-left: auto; }
+.verdict .quiet { border-color: var(--edge); }
+
+.facts-list { margin: 0 0 32px; border-top: 1px solid var(--line); }
+.facts-list div { display: flex; gap: 8px 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.facts-list dt { flex: 0 0 10rem; color: var(--muted); }
+.facts-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.facts-list .original { white-space: pre-line; }
+
+.log-output {
+    max-height: 420px;
+    padding: 16px;
+    border-radius: var(--radius);
+    background: #0c1a1d;
+    color-scheme: dark;
+    scrollbar-color: #4f676c #0c1a1d;
+    color: #d7e4e6;
+    font: 13px/1.55 var(--mono);
+    white-space: pre-wrap;
+    overflow: auto;
+    overflow-wrap: anywhere;
+}
+.log-output.whole { max-height: max(320px, calc(100vh - 260px)); }
+.log-output:empty::before { content: "Nothing has been logged yet."; }
 
 
 /* ---------- Selecting several ---------- */
@@ -402,7 +489,7 @@ input[type=checkbox], input[type=radio] {
     background: var(--surface);
     box-shadow: 0 8px 24px rgb(0 0 0 / .18);
 }
-.bulk-bar .stop-selecting { margin-left: auto; }
+.bulk-bar .select-all { margin-left: auto; }
 
 
 /* ---------- Phones ---------- */
@@ -417,9 +504,9 @@ input[type=checkbox], input[type=radio] {
     .add { margin: 24px 0 28px; }
     .add .address, .add .primary { grid-column: 1 / -1; }
     .add .primary { order: 1; }
-    .add .choice { display: flex; justify-self: stretch; }
+    .add .choice { display: flex; justify-self: stretch; flex: 1 1 100%; }
     .choice label { flex: 1; }
-    .choice span { padding: 0 8px; }
+    .choice span { padding: 0 8px; text-align: center; }
 
     .now { column-gap: 16px; padding: 20px; }
     .now .what { grid-column: 1 / -1; grid-row: 1; margin-bottom: 12px; }
@@ -429,6 +516,20 @@ input[type=checkbox], input[type=radio] {
     .now .actions, .selecting .now .pick { grid-column: 3; grid-row: 2; }
     .now .bar { margin: 12px 0; }
     .now .facts { grid-column: 1 / -1; gap: 2px 12px; }
+
+    /* The time goes under the text, which leaves a long name its width. */
+    .rows .past { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; }
+    .rows .when { grid-row: 2; font-size: .94rem; }
+    .rows .when .visually-hidden { position: static; clip-path: none; }
+    .past .actions { grid-column: 2; grid-row: 1 / 3; }
+    .selecting .rows .past { grid-template-columns: auto 1fr; }
+    .selecting .past .pick { grid-row: 1 / 3; }
+    .selecting .past .when { grid-column: 2; }
+
+    .verdict { padding: 16px; }
+    .verdict form:has(.danger) { margin-left: 0; }
+    .facts-list div { flex-direction: column; gap: 0; }
+    .facts-list dt { flex: none; font-size: .94rem; }
 
     /* A stopped download has the most to say, so its buttons go under the text. */
     .rows .stopped { flex-wrap: wrap; padding-bottom: 10px; }
@@ -441,46 +542,4 @@ input[type=checkbox], input[type=radio] {
 @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; }
     button:active { transform: none; }
-}
-
-
-/* ---------- The pages with tables: subscriptions, history, a download and its log ---------- */
-
-main.wide, body:has(main.wide) .page-head { max-width: 1240px; }
-main.wide { padding-top: 12px; }
-.wide h1 { margin-bottom: 16px; }
-.wide h2 { margin: 24px 0 12px; }
-/* A table wider than the screen scrolls in its own box, not the whole page. */
-.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
-table { width: 100%; border-collapse: collapse; }
-th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-tbody tr:last-child > * { border-bottom: 0; }
-th { color: var(--muted); font-weight: 550; }
-td { min-width: 5rem; overflow-wrap: break-word; }
-td:has(> input) { min-width: 0; }
-.wide td a, .wide .parent-link { color: var(--accent); }
-.status { font-weight: 600; }
-.status small, td small { color: var(--muted); font-weight: 400; }
-.status-expanding, .status-metadata { color: var(--accent); }
-.status-cancelling, .status-cancel-requested { color: var(--muted); }
-.error { max-width: 420px; color: var(--fail); overflow-wrap: anywhere; }
-.form-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; }
-.form-row input[type=text] { flex: 1 1 260px; }
-.radio-option { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
-.section-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; }
-.section-header h1 { margin-bottom: 0; }
-.button-group, .job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.row-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-.row-actions .job-actions { justify-content: flex-end; }
-.job-actions .quiet { padding: 0 16px; border-color: var(--edge); background: var(--surface); color: var(--ink); }
-.log-output {
-    max-height: 420px;
-    padding: 16px;
-    border-radius: var(--radius);
-    background: #0c1a1d;
-    color: #d7e4e6;
-    font: 13px/1.55 var(--mono);
-    white-space: pre-wrap;
-    overflow: auto;
-    overflow-wrap: anywhere;
 }

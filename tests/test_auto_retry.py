@@ -290,18 +290,24 @@ def test_retry_all_resets_attempts(client, db, make_job, library):
     assert (row(db, done.id).auto_retry_attempts, row(db, done.id).updated_at) == (2, before)
 
 
-# The job page shows "auto-retry n/8" under a video's status while it has retries spent, on the
-# page and in the section the page refreshes from, and nothing without; a playlist's page shows
-# each video's count in its video list.
+# A download's page says which automatic try comes next, on the page and in the section it refreshes
+# from, and while one runs which it is; a playlist's page says it for each video.
 def test_job_page_shows_auto_retry_count(client, db, make_job, library):
     spent = failed_video(make_job, V1, auto_retry_attempts=3)
     fresh = failed_video(make_job, V2)
     parent, _ = failed_playlist(make_job, 'PL1', {V3: 5})
 
-    assert f'auto-retry 3/{MAX_AUTO_RETRIES}' in client.get(f'/job/{spent.id}').text
-    assert f'auto-retry 3/{MAX_AUTO_RETRIES}' in client.get(f'/api/job/{spent.id}/section').text
-    assert 'auto-retry' not in client.get(f'/job/{fresh.id}').text
-    assert f'auto-retry 5/{MAX_AUTO_RETRIES}' in client.get(f'/job/{parent.id}').text
+    running = make_job(url=V1, status='downloading', auto_retry_attempts=2)
+
+    # The words of a page, without the line breaks and hard spaces between them.
+    def words(path: str) -> str:
+        return ' '.join(client.get(path).text.replace('&nbsp;', ' ').split())
+
+    assert f'try 4 of {MAX_AUTO_RETRIES}' in words(f'/job/{spent.id}')
+    assert f'try 4 of {MAX_AUTO_RETRIES}' in words(f'/api/job/{spent.id}/section')
+    assert f'try 1 of {MAX_AUTO_RETRIES}' in words(f'/job/{fresh.id}')
+    assert f'try 6 of {MAX_AUTO_RETRIES}' in words(f'/job/{parent.id}')
+    assert f'Automatic try 2 of {MAX_AUTO_RETRIES}' in words(f'/job/{running.id}')
 
 
 # Refresh details gives each video it resets its full count back, for a single video given up on

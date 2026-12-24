@@ -7,9 +7,8 @@ media server at home, with Docker on a Linux host.
 ## Features
 
 - A web UI to queue single videos, playlists and whole channels, with live progress and a log
-  for each job.
-- Channel and playlist subscriptions, checked every 30 minutes, with an optional backfill of
-  the uploads that already exist.
+  for each download.
+- Channel and playlist subscriptions, checked every 30 minutes. Older videos come too if you want.
 - Downloads through yt-dlp, with PO tokens from a bgutil provider and JavaScript challenges
   solved by deno.
 - Finished downloads are filed as movies, or as Sonarr/Radarr-style shows, with Kodi/Jellyfin
@@ -95,15 +94,16 @@ Open the UI under the name the proxy serves it at.
 - **Queue a download:** paste a YouTube address and click Download. The page picks Video, Playlist
   or Channel by the address, and you can change it. An address that does not fit stays in the
   field with the reason under it.
-- **Subscribe:** on the Subscriptions page, add a channel or playlist URL. Choose whether to
-  backfill the uploads that already exist.
+- **Subscribe:** on the Subscriptions page, paste the address of a channel or playlist. Choose
+  "Older videos too" or "New videos only". Each subscription says when it was last checked, and in
+  red when no check has worked for two hours. Its switch turns the checks off and on.
 - **Follow a download:** the start page shows what runs, what waits and what did not finish. A
-  failure says why, and when the next automatic try comes. A download's page shows its log, and
-  History lists what finished.
+  failure says why, and when the next automatic try comes. A download's page shows its details, the
+  videos of a playlist and the end of its log. History lists what finished, failed or was cancelled.
 - **Rarer actions** are behind the "…" button of a row or a list, such as Remove, Cancel all and
-  Select several.
-- **Find finished files:** when a download failed although its file is in the library, click Check
-  the library for finished files on the History page.
+  Select several. For a subscription, Get older videos now is there too.
+- **Find finished files:** when a download failed although its file is in the library, open the
+  "…" menu of the History page and click Check the library for finished files.
 
 ### Check that it works
 

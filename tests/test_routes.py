@@ -71,11 +71,11 @@ def test_subscription_rejections_store_nothing(client, db, url, subscription_typ
 def test_second_subscription_to_a_url_is_refused(client, db):
     form = {'url': CHANNEL_URL, 'subscription_type': 'channel'}
     post(client, '/subscriptions/add', form)
-    assert 'Subscription added.' in client.get('/subscriptions').text
+    assert 'Subscribed.' in client.get('/subscriptions').text
 
     post(client, '/subscriptions/add', form)
 
-    assert 'Subscription already exists.' in client.get('/subscriptions').text
+    assert 'You already have this subscription.' in client.get('/subscriptions').text
     assert count(db, Subscription) == 1
 
 
@@ -102,24 +102,24 @@ def test_toggle_enabled_flips_and_reports(client, db):
 
     post(client, f'/subscriptions/{sub_id}/toggle-enabled')
     assert flags(db, sub_id) == (False, True)
-    assert 'Subscription disabled.' in client.get('/subscriptions').text
+    assert 'Switched off.' in client.get('/subscriptions').text
 
     post(client, f'/subscriptions/{sub_id}/toggle-enabled')
     assert flags(db, sub_id) == (True, True)
-    assert 'Subscription enabled.' in client.get('/subscriptions').text
+    assert 'Switched on.' in client.get('/subscriptions').text
 
 
-# The backfill toggle flips backfill_existing and names the new preference; enabled is left alone.
+# The older/new toggle flips backfill_existing and names the new choice; enabled is left alone.
 def test_toggle_backfill_flips_and_reports(client, db):
     sub_id = make_subscription(db)
 
     post(client, f'/subscriptions/{sub_id}/toggle-backfill')
     assert flags(db, sub_id) == (True, False)
-    assert 'Backfill preference set to only new.' in client.get('/subscriptions').text
+    assert 'Changed to new videos only.' in client.get('/subscriptions').text
 
     post(client, f'/subscriptions/{sub_id}/toggle-backfill')
     assert flags(db, sub_id) == (True, True)
-    assert 'Backfill preference set to download all existing.' in client.get('/subscriptions').text
+    assert 'Changed to older videos too.' in client.get('/subscriptions').text
 
 
 # Either toggle of an id with no subscription says so and changes nothing.

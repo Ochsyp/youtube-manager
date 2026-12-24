@@ -20,12 +20,26 @@ describes.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
 - A page that refreshes itself says when it lost its connection, and since when.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- A subscription says when no check has worked for two hours, and which ones are off or were never
+  checked. ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
+- A download's page lists every video of a playlist with its state, reason and next automatic try.
+  ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
 
 ### Changed
 
 - The start page has a new look that also fits a phone: the running download on top, then the rest.
   Rarer actions are behind a "…" button, and checkboxes appear after Select several.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- Subscriptions, History, a download's page and its log have the new look too. Lists replace the
+  tables, so nothing scrolls sideways on a phone.
+  ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
+- "Backfill" is now "Older videos too" or "New videos only", and Download existing now is now called
+  Get older videos now. The pages say download and video instead of job, item and child.
+  ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
+- Older videos too can be changed only until the first check, because it did nothing after that.
+  ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
+- A refused subscription address stays in the field with the choices made.
+  ([#92](https://github.com/Ochsyp/youtube-manager/pull/92))
 - Cancel all asks first.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
 - A refused address stays in the field with the reason under it, and a refusal is red. Messages
@@ -39,7 +53,7 @@ describes.
 
 ### Fixed
 
-- A wide table on a phone scrolls in its own box. The whole page used to scroll sideways.
+- The pages no longer scroll sideways on a phone.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
 - The question before Remove says that a partial download is deleted too.
   ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))

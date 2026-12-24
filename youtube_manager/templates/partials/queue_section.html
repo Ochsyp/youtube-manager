@@ -6,58 +6,7 @@
 
 {% import "partials/job_actions.html" as actions %}
 
-{# Its channel and what kind of request it is, before what the caller has to say. #}
-{% macro origin(job) -%}
-    {% if job.channel and job.channel.name and job.channel.name != job.title %}{{ job.channel.name }} · {% endif -%}
-    {% if job.request_type == 'channel' %}Whole channel · {% elif job.request_type == 'playlist' %}Playlist · {% endif -%}
-{%- endmacro %}
-
-{# The checkbox of a row, shown while selecting several. The label makes a target a thumb can hit. #}
-{% macro pick(job) %}<label class="pick">{{ actions.row_checkbox(job) }}</label>{% endmacro %}
-
-{# What a job in progress offers besides Cancel: retrying the videos that failed meanwhile. #}
-{% macro progress_menu(job) %}
-    {% if is_retriable(job) %}
-        {% call actions.menu('job-%d-menu' | format(job.id), 'More actions for ' ~ actions.job_name(job)) %}
-            {{ actions.retry(job, 'Retry the failed videos') }}
-        {% endcall %}
-    {% endif %}
-{% endmacro %}
-
-{% for job in running %}
-    {% set video = running_video(job) %}
-    {% set percent = parse_progress_value(video.progress) %}
-    {% set place = video_position(job) %}
-    <section class="now" aria-label="Downloading now" data-job="{{ job.id }}" data-group="running">
-        {% if percent is not none %}<p class="percent"><span>{{ percent | int }}</span>%</p>{% endif %}
-        <div class="what">
-            <h2><a id="job-{{ job.id }}-open" href="/job/{{ video.id }}">{{ actions.job_name(video) }}</a></h2>
-            {% if place %}
-                <p>Video {{ place[0] }} of {{ place[1] }} in <a id="job-{{ job.id }}-list" href="/job/{{ job.id }}">{{ actions.job_name(job) }}</a>
-                    {%- if job.channel and job.channel.name and job.channel.name != job.title %}, {{ job.channel.name }}{% endif %}</p>
-            {% elif job.channel and job.channel.name %}
-                <p>{{ job.channel.name }}</p>
-            {% endif %}
-        </div>
-        <div class="bar" role="progressbar" aria-label="{{ actions.job_name(video) }}" aria-valuemin="0" aria-valuemax="100"
-             {%- if percent is not none %} aria-valuenow="{{ percent | int }}"{% endif %}>
-            <i style="width: {{ percent or 0 }}%"></i>
-        </div>
-        <p class="facts">
-            {% if job.cancel_requested or video.cancel_requested %}<strong>Stopping</strong>
-            {% elif percent is none %}<strong>Starting</strong>
-            {% elif display_speed(video.speed) %}<strong>{{ display_speed(video.speed) }}</strong>{% endif %}
-            {% set videos = summarize_children(job) %}
-            {% if videos %}
-                <span>{{ videos.completed }} done</span>
-                {% if videos.failed %}<span>{{ videos.failed }} failed</span>{% endif %}
-                {% if videos.active > 1 %}<span>{{ videos.active - 1 }} waiting</span>{% endif %}
-            {% endif %}
-        </p>
-        <div class="actions">{{ actions.cancel(job) }}{{ progress_menu(job) }}</div>
-        {{ pick(job) }}
-    </section>
-{% endfor %}
+{% for job in running %}{{ actions.running_panel(job) }}{% endfor %}
 
 {% if waiting %}
     <section class="group">
@@ -74,17 +23,15 @@
             {% for job in waiting %}
                 {% set status = compute_effective_status(job) %}
                 <li data-job="{{ job.id }}" data-group="waiting">
-                    {{ pick(job) }}
+                    {{ actions.pick(job) }}
                     <div class="text">
                         <a id="job-{{ job.id }}-open" href="/job/{{ job.id }}">{{ actions.job_name(job) }}</a>
-                        <p>{{ origin(job) }}
-                            {%- if status in ('cancelling', 'cancel requested') %}Stopping
-                            {%- elif status == 'metadata' %}Looking up the details
-                            {%- elif status == 'expanding' %}Listing its videos
+                        <p>{{ actions.origin(job) }}
+                            {%- if status != 'queued' %}{{ actions.waiting_words(status) }}
                             {%- elif job.children %}{{ format_children_summary(job) }}
                             {%- else %}Added {{ actions.moment(job.created_at) }}{% endif %}</p>
                     </div>
-                    <div class="actions">{{ actions.cancel(job) }}{{ progress_menu(job) }}</div>
+                    <div class="actions">{{ actions.cancel(job) }}{{ actions.progress_menu(job) }}</div>
                 </li>
             {% endfor %}
         </ul>
@@ -102,7 +49,7 @@
                playlist and entries that have aged out into the history included. The question says
                so, since counting them would cost a query on every refresh. #}
             <form action="/retry-all" method="post" class="all-action"
-                  onsubmit="return confirm('Requeue every failed or cancelled download, including child videos and entries that have already dropped out of this list into history?');">
+                  onsubmit="return confirm('Requeue every failed or cancelled download, also single videos of a playlist and older ones that are only in the History?');">
                 <button id="retry-all" class="quiet">Retry all</button>
             </form>
         </div>
@@ -110,19 +57,14 @@
             {% for job in stopped %}
                 {% set again = next_try(job) %}
                 <li class="stopped" data-job="{{ job.id }}" data-group="stopped">
-                    {{ pick(job) }}
+                    {{ actions.pick(job) }}
                     <div class="text">
                         <a id="job-{{ job.id }}-open" href="/job/{{ job.id }}">{{ actions.job_name(job) }}</a>
                         {% if compute_effective_status(job) == 'cancelled' %}
-                            <p>{{ origin(job) }}Cancelled {{ actions.moment(job.updated_at) }}</p>
+                            <p>{{ actions.origin(job) }}Cancelled {{ actions.moment(job.updated_at) }}</p>
                         {% else %}
                             <p class="why">{{ stopped_reason(job) }}</p>
-                            {% if again %}
-                                <p>Tries again {% if again.at %}after {{ actions.moment(again.at) }}{% else %}soon{% endif %}
-                                    {%- if again.number %}, try&nbsp;{{ again.number }}&nbsp;of&nbsp;{{ MAX_AUTO_RETRIES }}{% endif %}</p>
-                            {% else %}
-                                <p>It is not tried again by itself.</p>
-                            {% endif %}
+                            <p>{{ actions.next_try_words(again) }}</p>
                         {% endif %}
                     </div>
                     <div class="actions">
@@ -157,7 +99,7 @@
                         <a id="job-{{ job.id }}-open" href="/job/{{ job.id }}">{{ actions.job_name(job) }}</a>
                         {% set channel = job.channel.name if job.channel else none %}
                         {% if job.children %}
-                            <p>{{ origin(job) }}{{ format_children_summary(job) }}</p>
+                            <p>{{ actions.origin(job) }}{{ format_children_summary(job) }}</p>
                         {% elif channel %}
                             <p>{{ channel }}</p>
                         {% endif %}

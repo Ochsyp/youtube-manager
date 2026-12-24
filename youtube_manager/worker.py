@@ -48,6 +48,7 @@ from youtube_manager.jobstate import (
     RESET_PROGRESS_ON_STATUSES,
     RESTART_RECOVERY_STATUSES,
     SKIPPED_STATUS,
+    SUBSCRIPTION_CHECK_INTERVAL_SECONDS,
     TERMINAL_STATUS_SET,
     UNSUPPORTED_URL_ERROR,
     WORKER_PICKUP_STATUSES,
@@ -104,10 +105,10 @@ SERVER_FALLBACK_ARGS = [
     '--plugin-dirs', str(YTDLP_PLUGIN_DIR), '--use-postprocessor', 'ServerFallback:when=before_dl',
 ]
 
-# Sleep intervals for the worker loop and its sub-tasks. The organizer runs every 5 minutes, and
-# subscription checks every 30 minutes, so a failed job is retried at the next organizer pass.
+# Sleep intervals for the worker loop and its sub-tasks. The organizer runs every 5 minutes, so a
+# failed job is retried at its next pass; subscriptions are checked every
+# SUBSCRIPTION_CHECK_INTERVAL_SECONDS.
 ORGANIZER_INTERVAL_SECONDS = 300
-SUBSCRIPTION_CHECK_INTERVAL_SECONDS = 1800
 # How soon a failed job is first retried, so a transient network failure clears itself without
 # the user having to notice and click Retry.
 RETRY_INTERVAL_SECONDS = ORGANIZER_INTERVAL_SECONDS
@@ -2314,15 +2315,15 @@ def check_subscriptions() -> None:
                     # "Only new videos from now on" happens on the first scan: the current
                     # lineup is recorded as a baseline, never queued.
                     queue_now = backfill_existing or not is_first_scan
-                    # A first scan with backfill_existing ("All existing", "Download existing now")
-                    # also queues what a baseline skipped; a channel's back catalogue then numbers
+                    # A first scan with backfill_existing ("Older videos too", "Get older videos
+                    # now") also queues what a baseline skipped; a channel's back catalogue then numbers
                     # after the filed episodes (see create_download_jobs_for_subscription).
                     create_download_jobs_for_subscription(
                         db, subscription, video_ids, queue=queue_now,
                         requeue_skipped=is_first_scan and backfill_existing,
                     )
 
-                # Rows and stamp commit together, only if the row is unchanged: a "Download existing
+                # Rows and stamp commit together, only if the row is unchanged: a "Get older videos
                 # now" from the web app during the scan wins. The web app only ever empties
                 # last_checked, so comparing whether it is set is enough.
                 unchanged_last_checked = (
@@ -2637,7 +2638,7 @@ def retire_invalid_scan_rows() -> None:
             settle_parent(parent)
 
         # Record-only, whatever backfill_existing said: a whole back catalogue queued long after
-        # the subscription began would arrive unannounced, and "Download existing now" fetches it
+        # the subscription began would arrive unannounced, and "Get older videos now" fetches it
         # on request.
         for subscription in owners.values():
             subscription.last_checked = None
@@ -2649,8 +2650,8 @@ def retire_invalid_scan_rows() -> None:
     for subscription_id, subscription in sorted(owners.items()):
         warn(
             f'Subscription {subscription_id} ({subscription.url}): rows of its channel or playlist '
-            'that are not videos were retired, so it is set to "Only new" and its next check '
-            'records the current listing as skipped without queuing it; "Download existing now" '
+            'that are not videos were retired, so it is set to "New videos only" and its next check '
+            'records the current listing as skipped without queuing it; "Get older videos now" '
             'fetches the back catalogue.'
         )
     log(f'Retired {len(rows)} row(s) whose youtube_id is not a video id')

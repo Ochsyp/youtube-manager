@@ -4,7 +4,7 @@
 # Pins subscription checks: only a successful id scan records a baseline, no yt-dlp call runs in a
 # write transaction, a periodic channel scan reads only the newest uploads unless 50 or more
 # are new, web edits during a check survive, non-video rows retire at startup, repairs never fail
-# a parent, and "Download existing now" queues a back catalogue in scan order. Nothing runs yt-dlp.
+# a parent, and "Get older videos now" queues a back catalogue in scan order. Nothing runs yt-dlp.
 # -------------------------------------------------------
 
 import json
@@ -299,7 +299,7 @@ def test_failed_first_scan_does_not_stamp_last_checked(caplog, monkeypatch, db):
     assert messages_at(caplog, logging.ERROR) == []
 
 
-# An "Only new" subscription whose first scan failed records its baseline at the next check that
+# An "New videos only" subscription whose first scan failed records its baseline at the next check that
 # succeeds: the lineup is stored as skipped and nothing is queued.
 def test_baseline_recorded_after_recovery_not_queued(monkeypatch, db):
     subscription_id = make_subscription(db, channel_id=make_channel(db), backfill_existing=False)
@@ -467,13 +467,13 @@ def test_retire_invalid_rows_maps_channel_and_playlist_subscriptions(caplog, db,
     warnings = messages_at(caplog, logging.WARNING)
     for subscription_id in (channel_sub, playlist_sub):
         [warning] = [m for m in warnings if m.startswith(f'Subscription {subscription_id} ')]
-        assert '"Only new"' in warning and 'Download existing now' in warning
+        assert '"New videos only"' in warning and 'Get older videos now' in warning
     assert not any(m.startswith(f'Subscription {other_sub} ') for m in warnings)
     retired_count = 'Retired 4 row(s) whose youtube_id is not a video id'
     assert retired_count in messages_at(caplog, logging.INFO)
 
 
-# A re-baselined subscription, here an "All existing" one, records its current listing as skipped
+# A re-baselined subscription, here an "Older videos too" one, records its current listing as skipped
 # at its next check, a full scan, without queuing any of it: a video it recorded as skipped before
 # stays skipped.
 def test_rebaseline_records_without_queueing(monkeypatch, db, make_job):
@@ -750,7 +750,7 @@ def test_subscription_deleted_during_its_own_scan_is_dropped(caplog, monkeypatch
     assert dropped in messages_at(caplog, logging.INFO)
 
 
-# "Download existing now" on an enabled, resolved subscription sets "All existing" and clears
+# "Get older videos now" on an enabled, resolved subscription sets "Older videos too" and clears
 # last_checked, so the next check is a full first scan; it queues nothing itself. A disabled one
 # stays as it was with a flash to enable it first; an unresolved one keeps its message.
 def test_download_existing_now_asks_for_full_rescan(client, db, make_job):
@@ -765,7 +765,7 @@ def test_download_existing_now_asks_for_full_rescan(client, db, make_job):
     assert (subscription.backfill_existing, subscription.last_checked) == (True, None)
     assert stored(db, skipped.id).status == SKIPPED_STATUS
     assert (
-        'queued at the next subscription check, which runs every 30 minutes between downloads'
+        'queued at the next check. Checks run every 30 minutes, between downloads.'
         in page.text
     )
 
@@ -781,18 +781,18 @@ def test_download_existing_now_asks_for_full_rescan(client, db, make_job):
     subscription = stored_subscription(db, disabled)
     assert subscription.backfill_existing is False and subscription.last_checked is not None
     assert stored(db, paused.id).status == SKIPPED_STATUS
-    assert 'Enable the subscription first' in page.text
+    assert 'Switch the subscription on first' in page.text
 
     unresolved = make_subscription(db, url='https://www.youtube.com/@unresolved',
                                    backfill_existing=False)
 
     page = client.post(f'/subscriptions/{unresolved}/backfill-now')
 
-    assert 'has not finished its first scan yet' in page.text
+    assert 'Its first check is still to come' in page.text
     assert stored_subscription(db, unresolved).backfill_existing is False
 
 
-# "Download existing now" clears last_checked even when it reads it empty: a first scan's stamp
+# "Get older videos now" clears last_checked even when it reads it empty: a first scan's stamp
 # committed between the press's read and its write is undone, so the next check is still the
 # backfill scan.
 def test_download_existing_now_undoes_a_stamp_committed_meanwhile(client, empty_db, db):
@@ -826,7 +826,7 @@ def test_download_existing_now_undoes_a_stamp_committed_meanwhile(client, empty_
     assert (subscription.backfill_existing, subscription.last_checked) == (True, None)
 
 
-# A "Download existing now" committed mid-check is kept. Pressed during an earlier subscription's
+# A "Get older videos now" committed mid-check is kept. Pressed during an earlier subscription's
 # scan, it makes this one's scan the full backfill; pressed during this one's own scan, the check
 # leaves it unstamped and the next check backfills. Either way the skipped video is queued.
 @pytest.mark.parametrize('pressed_during, expected_scans', [
@@ -864,7 +864,7 @@ def test_download_existing_now_during_check_is_kept(
     assert subscription.backfill_existing is True and subscription.last_checked is not None
 
 
-# The first scan after "Download existing now" reads the whole listing and queues its skipped rows
+# The first scan after "Get older videos now" reads the whole listing and queues its skipped rows
 # and a new video between them in scan order: a channel's one-kind listing oldest first, even from
 # rows recorded newest first, and a playlist's in playlist order. The worker takes that order.
 @pytest.mark.parametrize('kind', ['channel', 'playlist'])
@@ -896,7 +896,7 @@ def test_backfill_scan_requeues_skipped_rows_in_scan_order(client, monkeypatch, 
     assert taken_order(db) == expected
 
 
-# A periodic scan never queues a skipped row, even for an "All existing" subscription. Only a first
+# A periodic scan never queues a skipped row, even for an "Older videos too" subscription. Only a first
 # scan with backfill_existing set does, and only for the unparented rows it lists, one per video.
 def test_only_first_backfill_scan_requeues_skipped(monkeypatch, db, make_job):
     channel_id = make_channel(db)
@@ -1009,7 +1009,7 @@ def test_uploads_playlist_failure_falls_back_to_channel_url(caplog, monkeypatch,
 
 
 # Through the uploads playlist a channel's back catalogue is one newest-first listing of every
-# kind, so "Download existing now" queues it oldest first across videos, live streams and Shorts,
+# kind, so "Get older videos now" queues it oldest first across videos, live streams and Shorts,
 # where the channel's own URL lists the kinds one after another.
 def test_backfill_through_uploads_playlist_is_oldest_first(client, monkeypatch, db, make_job):
     channel_id = make_channel(db, UPLOADS_CHANNEL_ID)
@@ -1066,6 +1066,6 @@ def test_racing_duplicate_subscription_gets_a_message(client, db):
         event.remove(database.Session, 'before_flush', store_the_same_url_first)
 
     assert response.status_code == 303
-    assert 'Subscription already exists.' in client.get('/subscriptions').text
+    assert 'You already have this subscription.' in client.get('/subscriptions').text
     with db() as session:
         assert session.query(Subscription).filter(Subscription.url == url).count() == 1
