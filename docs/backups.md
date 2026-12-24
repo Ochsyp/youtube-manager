@@ -58,17 +58,15 @@ flowchart TD
 ```
 
 1. The web UI first copies the database to `youtube-pre-v<new version>-from-v<old version>-<UTC
-   time>.db`. A start that keeps failing takes a copy each time.
+   time>.db`. The `/app/data` volume needs free space for that copy. If it cannot be written,
+   nothing is migrated: the web UI logs an ERROR and does not start. A start that keeps failing
+   takes a copy each time.
 2. It then migrates the database one step at a time, each step in one transaction. A step that
    fails is rolled back: the database stays at the last step that completed, and the web UI does
    not start.
 3. The log names the copy, and each table's row count before and after.
 4. The worker waits up to 300 seconds for the web UI to finish. Only if the web UI has not
    finished by then does the worker exit with status 1, so a restart policy brings it back.
-
-> **Warning:** every start that migrates needs free space on the `/app/data` volume for that
-> copy. If the copy cannot be written, nothing is migrated: the web UI logs an ERROR and does not
-> start, and the worker exits when its 300-second wait runs out.
 
 ## Older releases on a newer database
 
@@ -104,11 +102,8 @@ docker compose -f compose.example.yaml stop
    > daily snapshot: one taken after the update holds the migrated schema.
 
 4. To go back to the release the copy came from, set `YTM_VERSION` in `.env` to that release: the
-   line you wrote down before the update ([Update](../README.md#update), step 2).
-
-   > **Warning:** a copy from an older schema is migrated again by a newer release, after its own
-   > pre-migration copy. Set the older release first if you restore the copy to undo an update.
-
+   line you wrote down before the update ([Update](../README.md#update), step 2). A newer release
+   would migrate the copy again.
 5. Start both containers:
 
 ```sh

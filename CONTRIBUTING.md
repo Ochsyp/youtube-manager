@@ -298,7 +298,7 @@ or edits or deletes a published one.
 - **What a release is.** One container image for linux/amd64 and linux/arm64, at
   `ghcr.io/ochsyp/youtube-manager`.
   - The "Container image" section of the release notes names it by version and digest:
-    `ghcr.io/ochsyp/youtube-manager:X.Y.Z@sha256:...`. A host pins that whole reference.
+    `ghcr.io/ochsyp/youtube-manager:X.Y.Z@sha256:...`.
   - The image is attested by that digest.
   - The release's asset `image.json` names it, and `SHA256SUMS` holds the checksum of
     `image.json`.
