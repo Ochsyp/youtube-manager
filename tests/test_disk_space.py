@@ -274,10 +274,10 @@ def test_warning_above_the_lists(monkeypatch, client, make_job):
 # It only warns: a download is still accepted.
 def test_a_full_disk_refuses_no_download(monkeypatch, client):
     set_disks(monkeypatch, 0, 0, shared=True)
-    client.post('/add', data={'url': 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    client.post('/add', data={'url': 'https://www.youtube.com/watch?v=exampleVid1',
                               'request_type': 'video'})
     page = client.get('/').text
-    assert 'Video queued.' in page or 'dQw4w9WgXcQ' in page
+    assert 'Video queued.' in page or 'exampleVid1' in page
     assert 'Little space is left.</strong> 0 MB free.' in page
 
 

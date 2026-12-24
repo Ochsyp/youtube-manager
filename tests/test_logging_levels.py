@@ -128,14 +128,14 @@ def test_run_command_relays_ytdlp_warnings_deduplicated(caplog, monkeypatch):
     caplog.set_level(logging.INFO)
     pot_warning = 'WARNING: [youtube] [pot] No PO token provider available'
     jsc_warning = 'WARNING: [youtube] [jsc] JS challenge solver unavailable, falling back'
-    stderr = f'{pot_warning}\n[youtube] dQw4w9WgXcQ: Downloading webpage\n{jsc_warning}\n{pot_warning}\n'
+    stderr = f'{pot_warning}\n[youtube] exampleVid1: Downloading webpage\n{jsc_warning}\n{pot_warning}\n'
 
     # A yt-dlp that has already exited 0 with that output.
     class Finished:
         returncode, pid = 0, 0
 
         def communicate(self, timeout=None):
-            return '{"id": "dQw4w9WgXcQ"}', stderr
+            return '{"id": "exampleVid1"}', stderr
 
         def poll(self):
             return 0
@@ -143,9 +143,9 @@ def test_run_command_relays_ytdlp_warnings_deduplicated(caplog, monkeypatch):
     monkeypatch.setattr(worker.subprocess, 'Popen', lambda command, **kwargs: Finished())
     monkeypatch.setattr(worker, 'throttle_youtube_requests', lambda: None)
 
-    result = worker.run_command(['yt-dlp', '--dump-single-json', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'])
+    result = worker.run_command(['yt-dlp', '--dump-single-json', 'https://www.youtube.com/watch?v=exampleVid1'])
 
-    assert result.stdout == '{"id": "dQw4w9WgXcQ"}'
+    assert result.stdout == '{"id": "exampleVid1"}'
     assert messages_at(caplog, logging.WARNING) == [pot_warning, jsc_warning]
     assert not any('Downloading webpage' in record.getMessage() for record in caplog.records)
 
@@ -160,7 +160,7 @@ def test_metadata_lookups_keep_ytdlp_warnings(monkeypatch):
         return subprocess.CompletedProcess(command, 0, stdout='{}', stderr='')
 
     monkeypatch.setattr(worker, 'run_command', fake_run_command)
-    job = Download(id=1, url='https://www.youtube.com/watch?v=dQw4w9WgXcQ', request_type='video')
+    job = Download(id=1, url='https://www.youtube.com/watch?v=exampleVid1', request_type='video')
     subscription = Subscription(id=1, subscription_type='channel', url='https://www.youtube.com/@testchannel')
 
     assert worker.discover_metadata(job) == {}
@@ -178,7 +178,7 @@ def test_discovery_failure_keeps_ytdlp_error_past_warnings(caplog, monkeypatch, 
     job = make_job()
     pot_warning = 'WARNING: [youtube] [pot:bgutil:http] ' + 'PO token provider unreachable; ' * 10
     sabr_warning = 'WARNING: [youtube] Some web client formats are missing due to SABR; ' * 5
-    reason = 'ERROR: [youtube] dQw4w9WgXcQ: Video unavailable. This video has been removed'
+    reason = 'ERROR: [youtube] exampleVid1: Video unavailable. This video has been removed'
     stderr = f'{pot_warning}\n{sabr_warning}\n{reason}\n'
 
     # A yt-dlp that has already exited 1 with that stderr.
@@ -212,22 +212,22 @@ def test_stream_records_last_ytdlp_error_line(caplog, make_job):
     caplog.set_level(logging.INFO)
     job = make_job(status='downloading')
     output = (
-        '[youtube] dQw4w9WgXcQ: Downloading webpage\n'
+        '[youtube] exampleVid1: Downloading webpage\n'
         'WARNING: [youtube] Falling back to generic n function search\n'
         'ERROR: [download] Got error: HTTP Error 403: Forbidden\n'
-        'ERROR: [youtube] dQw4w9WgXcQ: Requested format is not available\n'
+        'ERROR: [youtube] exampleVid1: Requested format is not available\n'
     )
 
     outcome, last_error = worker.stream_process_output(FinishedProcess(output), job.id)
 
     assert outcome == 'finished'
-    assert last_error == 'ERROR: [youtube] dQw4w9WgXcQ: Requested format is not available'
+    assert last_error == 'ERROR: [youtube] exampleVid1: Requested format is not available'
     assert messages_at(caplog, logging.WARNING) == [
         'WARNING: [youtube] Falling back to generic n function search',
         'ERROR: [download] Got error: HTTP Error 403: Forbidden',
-        'ERROR: [youtube] dQw4w9WgXcQ: Requested format is not available',
+        'ERROR: [youtube] exampleVid1: Requested format is not available',
     ]
-    assert '[youtube] dQw4w9WgXcQ: Downloading webpage' in messages_at(caplog, logging.INFO)
+    assert '[youtube] exampleVid1: Downloading webpage' in messages_at(caplog, logging.INFO)
     assert messages_at(caplog, logging.ERROR) == []
 
 
@@ -235,8 +235,8 @@ def test_stream_records_last_ytdlp_error_line(caplog, make_job):
 # and reports it at WARN: auto-retry gets the next attempt, so it does not page.
 def test_failed_download_stores_last_ytdlp_error(caplog, monkeypatch, db, make_job, library):
     caplog.set_level(logging.INFO)
-    job = make_job(title='Known title', youtube_id='dQw4w9WgXcQ')
-    reason = 'ERROR: [youtube] dQw4w9WgXcQ: Video unavailable'
+    job = make_job(title='Known title', youtube_id='exampleVid1')
+    reason = 'ERROR: [youtube] exampleVid1: Video unavailable'
 
     monkeypatch.setattr(worker, 'resolve_expected_output_path', lambda job, output_template=None: None)
     monkeypatch.setattr(worker.subprocess, 'Popen', lambda command, **kwargs: FinishedProcess(f'{reason}\n', 1))
@@ -275,18 +275,18 @@ def test_enospc_logs_error(caplog, make_job):
 # leaves the source in staging for the next scan.
 def test_organizer_move_failure_logs_error(caplog, monkeypatch, library):
     caplog.set_level(logging.INFO)
-    source = library.staging / 'Title [dQw4w9WgXcQ].mp4'
+    source = library.staging / 'Title [exampleVid1].mp4'
     source.write_bytes(b'video')
-    movie_dir = library.media / 'Title [dQw4w9WgXcQ]'
+    movie_dir = library.media / 'Title [exampleVid1]'
     plan = organizer.OrganizePlan(
-        dest_video=movie_dir / 'Title [dQw4w9WgXcQ].mp4',
-        dest_nfo=movie_dir / 'Title [dQw4w9WgXcQ].nfo',
-        dest_thumb=movie_dir / 'Title [dQw4w9WgXcQ]-thumb.jpg',
+        dest_video=movie_dir / 'Title [exampleVid1].mp4',
+        dest_nfo=movie_dir / 'Title [exampleVid1].nfo',
+        dest_thumb=movie_dir / 'Title [exampleVid1]-thumb.jpg',
         nfo_root='movie',
         nfo_fields={'title': 'Title'},
     )
-    job = Download(id=1, url='https://www.youtube.com/watch?v=dQw4w9WgXcQ', request_type='video',
-                   youtube_id='dQw4w9WgXcQ', filename=str(source))
+    job = Download(id=1, url='https://www.youtube.com/watch?v=exampleVid1', request_type='video',
+                   youtube_id='exampleVid1', filename=str(source))
 
     def full_disk(src, dst):
         raise OSError(errno.ENOSPC, 'No space left on device')
@@ -306,9 +306,9 @@ def test_organizer_move_failure_logs_error(caplog, monkeypatch, library):
 # renders indented under the message so a log collector keeps it in the same entry.
 def test_organizer_catch_all_logs_traceback(caplog, monkeypatch, make_job, library):
     caplog.set_level(logging.INFO)
-    video = library.staging / 'Title [dQw4w9WgXcQ].mp4'
+    video = library.staging / 'Title [exampleVid1].mp4'
     video.write_bytes(b'video')
-    job = make_job(status='completed', youtube_id='dQw4w9WgXcQ', filename=str(video))
+    job = make_job(status='completed', youtube_id='exampleVid1', filename=str(video))
 
     def explode(db, job, force_nfo=False):
         raise RuntimeError('planner exploded')
@@ -370,10 +370,10 @@ def test_jellyfin_other_failures_log_warning(caplog, monkeypatch, failure):
 # A stored path outside both roots is refused with an ERROR naming it, and the file is left alone.
 def test_out_of_root_delete_logs_error(caplog, tmp_path, library):
     caplog.set_level(logging.INFO)
-    outside = tmp_path / 'elsewhere' / 'Title [dQw4w9WgXcQ].mp4'
+    outside = tmp_path / 'elsewhere' / 'Title [exampleVid1].mp4'
     outside.parent.mkdir()
     outside.write_bytes(b'video')
-    job = Download(id=1, url='https://www.youtube.com/watch?v=dQw4w9WgXcQ', request_type='video',
+    job = Download(id=1, url='https://www.youtube.com/watch?v=exampleVid1', request_type='video',
                    filename=str(outside))
 
     organizer.remove_downloaded_files(job)

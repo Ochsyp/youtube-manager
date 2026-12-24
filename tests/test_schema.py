@@ -11,7 +11,7 @@ from sqlalchemy import inspect, text
 from youtube_manager import database
 from youtube_manager.database import Base, Download
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 
 # Columns of the legacy downloads table below, in its declared order.
 LEGACY_COLUMNS = ('id', 'url', 'request_type', 'youtube_id', 'parent_id', 'title', 'status')

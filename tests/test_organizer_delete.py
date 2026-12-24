@@ -8,7 +8,7 @@
 from youtube_manager import organizer
 from youtube_manager.database import Download
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 
 
 # A folder holding a subdirectory is refused and left exactly as it was; the same folder without

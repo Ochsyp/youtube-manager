@@ -173,7 +173,7 @@ The image takes only the files that `.dockerignore` lets in; no document reaches
 Examples and tests use made-up values only:
 
 - reserved example host names;
-- video ids such as `dQw4w9WgXcQ` and `smoketest01`;
+- video ids such as `exampleVid1` and `smoketest01`;
 - the stand-in for yt-dlp in `tests/fakes/yt_dlp_fake.py`.
 
 The privacy rules are the `base` pack.

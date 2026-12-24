@@ -107,7 +107,7 @@ def make_job(db):
     # Insert one Download built from a queued single-video request, overridden by `fields`.
     def make(**fields) -> Download:
         values = {
-            'url': 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'url': 'https://www.youtube.com/watch?v=exampleVid1',
             'request_type': 'video',
             'status': 'queued',
         }

@@ -22,7 +22,7 @@ from youtube_manager import worker
 from youtube_manager.database import Download
 from youtube_manager.media import STAGING_TEMP
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 FAKE_YTDLP = Path(__file__).parent / 'fakes' / 'yt_dlp_fake.py'
 
 

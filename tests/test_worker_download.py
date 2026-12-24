@@ -20,7 +20,7 @@ from youtube_manager import organizer, worker
 from youtube_manager.database import Download
 from youtube_manager.media import DOWNLOAD_PATH, STAGING_TEMP
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 OTHER_ID = 'aaaaaaaaaaa'
 URL = f'https://www.youtube.com/watch?v={VIDEO_ID}'
 FAKE_YTDLP = Path(__file__).parent / 'fakes' / 'yt_dlp_fake.py'

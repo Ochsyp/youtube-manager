@@ -15,7 +15,7 @@ from youtube_manager.organizer import (
     video_id_tag,
 )
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 
 
 # Unsafe characters are dropped, whitespace collapses, accents fold to ASCII and anything else

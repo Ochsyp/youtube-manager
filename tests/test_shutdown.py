@@ -74,7 +74,7 @@ def make_two_subscriptions(db) -> list[int]:
 # A stop inside a job's yt-dlp lookup puts the job back where a restart would, never failed: one
 # interrupted while downloading is queued again with no error, and the stop goes on to the loop.
 def test_stop_during_a_lookup_puts_the_job_back_in_the_queue(db, make_job, monkeypatch):
-    job = make_job(youtube_id='dQw4w9WgXcQ')
+    job = make_job(youtube_id='exampleVid1')
 
     # Stand in for a lookup cut off by a stop, after the job had reached 'downloading'.
     def interrupted_process_job(job):
@@ -387,7 +387,7 @@ def test_run_command_returns_output_and_raises_on_failure(monkeypatch):
 def test_stop_leaves_a_job_in_a_pickup_status_as_it_was(db, make_job, monkeypatch, status, request_type):
     parent = make_job(
         url='https://www.youtube.com/playlist?list=PL9', request_type=request_type, status=status,
-        filename='/downloads/Fake Video [dQw4w9WgXcQ].mp4' if request_type == 'video' else None,
+        filename='/downloads/Fake Video [exampleVid1].mp4' if request_type == 'video' else None,
     )
     if request_type == 'playlist' and status == 'metadata':
         make_job(youtube_id='ccccccccccc', parent_id=parent.id, status='completed')
@@ -410,7 +410,7 @@ def test_stop_leaves_a_job_in_a_pickup_status_as_it_was(db, make_job, monkeypatc
 # a pending cancel reads as one at a stop.
 def test_stop_logs_a_stop_not_a_crash_recovery(db, make_job, monkeypatch, caplog):
     caplog.set_level(logging.INFO)
-    job = make_job(youtube_id='dQw4w9WgXcQ', status='downloading', cancel_requested=True)
+    job = make_job(youtube_id='exampleVid1', status='downloading', cancel_requested=True)
 
     # Stand in for a download cut off by a stop.
     def interrupted_process_job(job):
@@ -441,7 +441,7 @@ def test_run_command_starts_nothing_after_a_stop(monkeypatch):
 # A stop that arrives during the lookups before a download starts no download: the job stays
 # queued, as it was, and goes back to the loop as ShutdownRequested.
 def test_download_not_started_after_a_stop(db, make_job, monkeypatch):
-    job = make_job(youtube_id='dQw4w9WgXcQ', title='Known title')
+    job = make_job(youtube_id='exampleVid1', title='Known title')
 
     # The expected-path lookup returns quickly, and a stop arrives meanwhile.
     def resolve(job, output_template=None):
@@ -507,7 +507,7 @@ def start_download(
 def test_stop_during_the_exit_wait_requeues_the_job(db, make_job, library, monkeypatch):
     next_retry = datetime(2030, 1, 1, 12, 0)
     job = make_job(
-        youtube_id='dQw4w9WgXcQ', title='Known title', auto_retry_attempts=3,
+        youtube_id='exampleVid1', title='Known title', auto_retry_attempts=3,
         next_auto_retry_at=next_retry,
     )
     process = LingeringProcess()
@@ -526,7 +526,7 @@ def test_stop_during_the_exit_wait_requeues_the_job(db, make_job, library, monke
 
 # With no stop, a yt-dlp still there when the wait runs out is ended and its job fails.
 def test_exit_wait_running_out_fails_the_job(db, make_job, library, monkeypatch):
-    job = make_job(youtube_id='dQw4w9WgXcQ', title='Known title')
+    job = make_job(youtube_id='exampleVid1', title='Known title')
     monkeypatch.setattr(worker, 'PROCESS_EXIT_WAIT_SECONDS', 0.05)
     process = LingeringProcess()
     filed = start_download(monkeypatch, process)
@@ -548,8 +548,8 @@ def test_exit_wait_running_out_fails_the_job(db, make_job, library, monkeypatch)
 def test_clean_exit_completes_despite_a_stop(
     db, make_job, library, monkeypatch, exits_on_wait, ended_with,
 ):
-    job = make_job(youtube_id='dQw4w9WgXcQ', title='Known title')
-    media = library.staging / 'Known title [dQw4w9WgXcQ].mp4'
+    job = make_job(youtube_id='exampleVid1', title='Known title')
+    media = library.staging / 'Known title [exampleVid1].mp4'
 
     def finish_and_stop() -> None:
         media.write_bytes(b'video')
@@ -717,7 +717,7 @@ def test_unexpected_refresh_error_is_logged_as_error(
     caplog, db, make_job, monkeypatch, jellyfin, stop,
 ):
     caplog.set_level(logging.INFO)
-    job = make_job(youtube_id='dQw4w9WgXcQ', status='completed')
+    job = make_job(youtube_id='exampleVid1', status='completed')
 
     def post(*args, **kwargs):
         raise RuntimeError('refresh broke')

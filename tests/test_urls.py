@@ -16,11 +16,11 @@ from youtube_manager.app import (
     youtube_domain,
 )
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 LIST_ID = 'PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
 WATCH = f'https://www.youtube.com/watch?v={VIDEO_ID}'
 PLAYLIST = f'https://www.youtube.com/playlist?list={LIST_ID}'
-CHANNEL_ID = 'UCuAXFkgsw1L7xaCfnd5JJOw'
+CHANNEL_ID = 'UCexampleexampleexample1'
 
 # (pasted URL, kind detect_youtube_type reported, canonical form). Shared by the forms and
 # idempotence tests below.

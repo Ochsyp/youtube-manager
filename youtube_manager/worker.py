@@ -1310,8 +1310,11 @@ def redownload_or_rename(job: Download) -> bool:
                 db.commit()
                 return True
 
-            # A child with a file on disk gets a rename-first refresh; the rest are queued.
+            # The request chose the videos (jobstate.videos_to_refresh) and gave each its status; the
+            # others stay as they are.
             for child in db_parent.children:
+                if child.status not in ('redownload', 'queued'):
+                    continue
                 # The redownload request cleared every child's flag, so one set now is a Cancel of
                 # that video sent during the refresh, and the app's write stands.
                 if child.cancel_requested:
@@ -1376,7 +1379,10 @@ def redownload_or_rename(job: Download) -> bool:
     # rewriting its NFO -- correct only because the user targeted this job explicitly.
     if current_file and current_file.is_relative_to(MEDIA_PATH):
         append_log(job.id, 'Existing file is already in the media library; refreshing metadata in place')
-        update_job(job.id, status='completed', completed_at=utcnow(), progress='100%', organized_at=None)
+        update_job(
+            job.id, status='completed', completed_at=job.completed_at or utcnow(), progress='100%',
+            organized_at=None,
+        )
         try:
             organizer_organize_single_job(job.id, tick=organizer_tick)
         except Exception as exc:
@@ -1412,7 +1418,7 @@ def redownload_or_rename(job: Download) -> bool:
             update_job(
                 job.id,
                 status='completed',
-                completed_at=utcnow(),
+                completed_at=job.completed_at or utcnow(),
                 progress='100%',
                 filename=str(expected_path),
                 metadata_file=str(expected_info) if expected_info.exists() else None,
@@ -2188,8 +2194,9 @@ def retry_failed_jobs() -> None:
             # No retry can help an address yt-dlp does not support. The Retry button still works.
             if target.status == 'failed' and UNSUPPORTED_URL_ERROR.search(target.error or ''):
                 return False
-            # A playlist or channel is counted only where YouTube limited its lookup.
-            if is_parent_request(target) and (child_jobs(target) or not is_limited(target.error)):
+            # A playlist or channel with videos follows them. One whose lookup failed has none and is
+            # counted as a video is, or one that is gone would be asked for at every pass for good.
+            if child_jobs(target):
                 return reset_job_for_retry(target, frozenset({'failed'}))
             if target.status != 'failed':
                 return False
@@ -2222,8 +2229,9 @@ def retry_failed_jobs() -> None:
             for job in candidates:
                 if apply_status_update_to_hierarchy(job, retry_one):
                     # A parent shows queued while its videos rerun. A deleted parent stays deleted
-                    # around a video fetched again under it, as jobstate.settle_parent keeps it.
-                    if job.children and job.status != 'deleted':
+                    # around a video fetched again under it, as jobstate.settle_parent keeps it. One
+                    # that waits for its own refresh keeps that: the worker takes no other status of it.
+                    if job.children and job.status not in ('deleted', 'redownload'):
                         job.status = 'queued'
                     reset.add(job.id)
             # The walks held no lock, so the web may have deleted, cancelled or retried a row
@@ -2244,14 +2252,14 @@ def retry_failed_jobs() -> None:
         retried = len(reset)
 
         if retried or deferred:
-            log(f'Auto-retried {retried} failed job(s), {deferred} video(s) still waiting')
+            log(f'Auto-retried {retried} failed job(s), {deferred} still waiting')
         db.commit()
 
     if given_up:
         ids = ', '.join(str(job.id) for job in given_up[:20])
         more = f' and {len(given_up) - 20} more' if len(given_up) > 20 else ''
         log_error(
-            f'Gave up on {len(given_up)} video(s) after {MAX_AUTO_RETRIES} automatic retries: '
+            f'Gave up on {len(given_up)} download(s) after {MAX_AUTO_RETRIES} automatic retries: '
             f'job(s) {ids}{more}'
         )
         for job in given_up:

@@ -19,7 +19,7 @@ from youtube_manager import worker
 # A URL that yt-dlp would read as an option without `--`.
 OPTION_LIKE_URL = '--exec=touch /tmp/pwned'
 
-URL = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
+URL = 'https://www.youtube.com/watch?v=exampleVid1'
 
 
 # Record every command run_command receives, and fail each call as yt-dlp exiting 1 would.
@@ -77,7 +77,7 @@ def test_ytdlp_takes_its_proxy_from_the_environment_and_honours_no_proxy(monkeyp
     with yt_dlp.YoutubeDL({'quiet': True}) as ydl:
         proxies = ydl.proxies
 
-    assert select_proxy('https://www.youtube.com/watch?v=dQw4w9WgXcQ', proxies) == (
+    assert select_proxy('https://www.youtube.com/watch?v=exampleVid1', proxies) == (
         'http://proxy.example.test:3128'
     )
     assert select_proxy('http://bgutil-provider:4416/get_pot', proxies) is None
