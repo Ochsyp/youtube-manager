@@ -30,7 +30,7 @@ forward again.
   check stays away. Its reason for the provider no longer claims that every download needs one.
   ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
 - The documents repeat less, and "What can go wrong" in the README leads to more of the places
-  that help. ([#101](https://github.com/Ochsyp/youtube-manager/pull/101))
+  that help. ([#102](https://github.com/Ochsyp/youtube-manager/pull/102))
 
 ### Fixed
 
