@@ -98,7 +98,8 @@ How the seal protects the hosts:
 
 - CI builds and smoke-tests the image on every pull request and on main. A release image is
   pushed by digest only, with provenance and an SBOM, and attested by that digest.
-  `CONTRIBUTING.md`, Checks, Release contract and Releasing, says how.
+  `README.md`, Licence, says what these two hold and how to print the SBOM. `CONTRIBUTING.md`,
+  Checks and Releasing, has the checks and the release steps.
 - Dependabot checks the pins in `requirements.txt` daily, and the base images, deno and the
   provider image weekly.
 
