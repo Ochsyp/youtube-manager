@@ -272,7 +272,7 @@ def test_js_values_rendered_with_tojson(client, make_job):
         form['onsubmit'] for form in parser.forms if form.get('action') == '/history/redownload-all'
     ]
     assert onsubmit == [
-        'return confirm("Fetch fresh metadata for all 1 history entry across every page, '
+        'return confirm("Refresh the details of all 1 history entry across every page, '
         'including every child video?");'
     ]
 

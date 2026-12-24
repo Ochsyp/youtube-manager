@@ -34,10 +34,10 @@ def count(db, model) -> int:
 # nothing.
 @pytest.mark.parametrize(('url', 'request_type', 'message'), [
     (VIDEO_URL, 'movie', 'Invalid request type.'),
-    ('https://example.com/watch?v=dQw4w9WgXcQ', 'video', 'Not a YouTube URL.'),
+    ('https://example.com/watch?v=dQw4w9WgXcQ', 'video', 'This is not a YouTube address'),
     ('https://www.youtube.com/results?search_query=x', 'video', NOT_DOWNLOADABLE_MESSAGE),
-    (CHANNEL_URL, 'video', 'Wrong type selected. URL is a channel.'),
-    (VIDEO_URL, 'channel', 'Wrong type selected. URL is a video.'),
+    (CHANNEL_URL, 'video', 'This address is a channel, not a video.'),
+    (VIDEO_URL, 'channel', 'This address is a video, not a channel.'),
 ])
 def test_add_rejections_store_nothing(client, db, url, request_type, message):
     response = post(client, '/add', {'url': url, 'request_type': request_type})
@@ -52,10 +52,10 @@ def test_add_rejections_store_nothing(client, db, url, request_type, message):
 # stores nothing; a URL already subscribed is refused with its own message.
 @pytest.mark.parametrize(('url', 'subscription_type', 'message'), [
     (CHANNEL_URL, 'movie', 'Invalid subscription type.'),
-    ('https://example.com/@example', 'channel', 'Not a YouTube URL.'),
+    ('https://example.com/@example', 'channel', 'This is not a YouTube address'),
     ('https://www.youtube.com/feed/subscriptions', 'channel', NOT_DOWNLOADABLE_MESSAGE),
-    (PLAYLIST_URL, 'channel', 'Wrong type selected. URL is a playlist, not a channel.'),
-    (CHANNEL_URL, 'playlist', 'Wrong type selected. URL is a channel, not a playlist.'),
+    (PLAYLIST_URL, 'channel', 'This address is a playlist, not a channel.'),
+    (CHANNEL_URL, 'playlist', 'This address is a channel, not a playlist.'),
 ])
 def test_subscription_rejections_store_nothing(client, db, url, subscription_type, message):
     response = post(client, '/subscriptions/add',

@@ -6,6 +6,8 @@
 
 {% block title %}Subscriptions{% endblock %}
 
+{% import "partials/job_actions.html" as actions %}
+
 {% block content %}
 <h1>Subscriptions</h1>
 
@@ -15,12 +17,12 @@
     <h2>Add Subscription</h2>
     <form action="/subscriptions/add" method="post">
         <div class="form-row">
-            <input name="url" placeholder="Channel or playlist URL" required />
-            <select name="subscription_type">
+            <input type="text" name="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Channel or playlist address" placeholder="Channel or playlist URL" required>
+            <select name="subscription_type" aria-label="What the address is">
                 <option value="channel">Channel</option>
                 <option value="playlist">Playlist</option>
             </select>
-            <button type="submit">Add</button>
+            <button class="primary">Add</button>
         </div>
         <div class="form-row">
             {# Controls whether the very first scan queues everything the channel/playlist
@@ -43,6 +45,7 @@
    queue skipped videos, and a button to delete the subscription. #}
 <section>
     <h2>Current subscriptions</h2>
+    <div class="scroll" tabindex="0" role="region" aria-label="Current subscriptions">
     <table>
         <thead>
             <tr>
@@ -62,8 +65,8 @@
                     <td>{{ sub.url }}</td>
                     <td>
                         {# The button is the control, not a label: clicking it submits a toggle. #}
-                        <form action="/subscriptions/{{ sub.id }}/toggle-enabled" method="post" style="margin:0;">
-                            <button type="submit" class="{{ 'button-secondary' if sub.enabled else 'button-danger' }}">
+                        <form action="/subscriptions/{{ sub.id }}/toggle-enabled" method="post">
+                            <button type="submit" class="{{ '' if sub.enabled else 'danger' }}">
                                 {{ 'Enabled' if sub.enabled else 'Disabled' }}
                             </button>
                         </form>
@@ -74,8 +77,8 @@
                                (see worker.check_subscriptions); toggling it after that scan has
                                already happened has no effect on its own, so "Download existing
                                now" below is what actually queues anything already skipped. #}
-                            <form action="/subscriptions/{{ sub.id }}/toggle-backfill" method="post" style="margin:0;">
-                                <button type="submit" class="button-secondary">
+                            <form action="/subscriptions/{{ sub.id }}/toggle-backfill" method="post">
+                                <button type="submit">
                                     {{ 'All existing' if sub.backfill_existing else 'Only new' }}
                                 </button>
                             </form>
@@ -83,18 +86,18 @@
                                "All existing" and clears Last Checked; the next check then rescans
                                in full and queues them in scan order (see
                                worker.check_subscriptions). A disabled subscription is refused. #}
-                            <form action="/subscriptions/{{ sub.id }}/backfill-now" method="post" style="margin:0;"
+                            <form action="/subscriptions/{{ sub.id }}/backfill-now" method="post"
                                   onsubmit="return confirm('At the next check, queue every video this subscription skipped and set it to All existing?');">
-                                <button type="submit" class="button-secondary">Download existing now</button>
+                                <button type="submit">Download existing now</button>
                             </form>
                         </div>
                     </td>
                     {# Empty until a scan of this subscription succeeds, and again after "Download
                        existing now" or a re-baseline at worker start, until the next one does. #}
-                    <td>{{ sub.last_checked or '-' }}</td>
+                    <td>{{ actions.moment(sub.last_checked) if sub.last_checked else '-' }}</td>
                     <td>
-                        <form action="/subscriptions/delete/{{ sub.id }}" method="post" style="margin:0;">
-                            <button type="submit" class="button-danger" onclick="return confirm('Delete this subscription?');">Delete</button>
+                        <form action="/subscriptions/delete/{{ sub.id }}" method="post">
+                            <button type="submit" class="danger" onclick="return confirm('Delete this subscription?');">Delete</button>
                         </form>
                     </td>
                 </tr>
@@ -105,5 +108,6 @@
             {% endfor %}
         </tbody>
     </table>
+    </div>
 </section>
 {% endblock %}

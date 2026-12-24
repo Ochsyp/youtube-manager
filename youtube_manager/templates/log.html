@@ -6,28 +6,24 @@
    when the id matches nothing: the page still renders, with the reason in `log_content` and no
    polling. `job_last_update` is the polling baseline and may be None, which the script below
    renders as an empty string so the poller starts without one. #}
-{% block title %}Job Log{% endblock %}
+{% block title %}Log{% if job %}: {{ job.title or 'Job %d' | format(job.id) }}{% endif %}{% endblock %}
 
 {% block content %}
-{# Both scripts have to be included inside the block, for the reason base.html's header gives. #}
-{% include "partials/polling_manager.html" %}
+{# The script has to be included inside the block, for the reason base.html's header gives. #}
 {% include "partials/log_display.html" %}
 
-{# Page heading. The Back to Job link needs an id to link to, so it appears only when one resolved. #}
+{# Page heading. The Back to job link needs an id to link to, so it appears only when one resolved. #}
 <div class="section-header">
     <h1>Job Log</h1>
     {% if job %}
-    <div class="button-group">
-        <form action="/job/{{ job.id }}" method="get" style="margin:0;">
-            <button class="button-secondary">Back to Job</button>
-        </form>
-    </div>
+    <a class="button" href="/job/{{ job.id }}">Back to job</a>
     {% endif %}
 </div>
 
 {# A missing job still renders this page, with the reason in log_content. #}
 {% if job %}
     <section>
+        <div class="scroll">
         <table>
             <tr>
                 <th>Job ID</th>
@@ -42,12 +38,11 @@
                 <td>{{ job.title or 'N/A' }}</td>
             </tr>
             <tr>
-                {# compute_effective_status is a Jinja global app.py registers -- see
-                   partials/downloads_table.html. #}
                 <th>Status</th>
                 <td>{{ status.status_label(compute_effective_status(job)) }}</td>
             </tr>
         </table>
+        </div>
     </section>
 
     <section>
@@ -95,8 +90,9 @@
                 `/api/job/${jobId}/log`,
                 logPollInterval,
                 refreshLogContent,
-                null,
-                true
+                true,
+                // Each answer carries the whole log, which takes a while over a slow line.
+                60000
             );
 
             // If the server provided a last update timestamp, use it to avoid unnecessary refreshes.

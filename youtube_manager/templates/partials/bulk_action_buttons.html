@@ -1,14 +1,11 @@
-{# Bulk actions for whichever rows are checked in partials/downloads_table.html. Requires `jobs`,
-   and requires that table on the same page: `form=` binds each button to its #bulk-form by id,
-   which is what lets a page put these in its own header. They start hidden, and are shown by
-   updateBulkActionButtons() (base.html) only once a checked row would actually be affected. #}
-{% if jobs %}
-    <button type="submit" id="bulk-retry-btn" form="bulk-form" formaction="/bulk/retry" class="button-secondary"
-            style="display:none" onclick="return confirm('Retry all selected items?');">Retry Selected</button>
-    <button type="submit" id="bulk-cancel-btn" form="bulk-form" formaction="/bulk/cancel" class="button-danger"
-            style="display:none" onclick="return confirm('Cancel all selected items?');">Cancel Selected</button>
-    <button type="submit" id="bulk-redownload-btn" form="bulk-form" formaction="/bulk/redownload" class="button-secondary"
-            style="display:none" onclick="return confirm('Fetch fresh metadata for all selected items?');">Fetch Metadata for Selected</button>
-    <button type="submit" id="bulk-delete-btn" form="bulk-form" formaction="/bulk/delete" class="button-danger"
-            style="display:none" onclick="return confirmBulkDelete();">Delete Selected</button>
-{% endif %}
+{# Bulk actions for whichever rows are ticked, on the start page and in the history. `form=` binds
+   each button to #bulk-form by id, which partials/bulk_form.html puts on the same page. They start
+   hidden, and app.js's updateBulkActionButtons() shows those a ticked row would be affected by. #}
+<button type="submit" id="bulk-retry-btn" form="bulk-form" formaction="/bulk/retry" hidden
+        onclick="return confirm('Retry all selected items?');">Retry</button>
+<button type="submit" id="bulk-cancel-btn" form="bulk-form" formaction="/bulk/cancel" hidden
+        onclick="return confirm('Cancel all selected items?');">Cancel downloads</button>
+<button type="submit" id="bulk-redownload-btn" form="bulk-form" formaction="/bulk/redownload" hidden
+        onclick="return confirm('Refresh the details of all selected items?');">Refresh details</button>
+<button type="submit" id="bulk-delete-btn" form="bulk-form" formaction="/bulk/delete" class="danger" hidden
+        onclick="return confirmBulkDelete();">Remove</button>

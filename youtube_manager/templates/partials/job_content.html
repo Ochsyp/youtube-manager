@@ -1,23 +1,23 @@
 {# Everything on the job details page below the nav: the metadata table, the child list, and the
    tail of the log. Rendered inline by job.html and served on its own by GET /api/job/<id>/section,
    which that page swaps into #job-content on a timer. Requires `job`; `job_log` is optional and
-   its section is dropped when it is absent. Fetch Metadata, for the job or one child, is offered
+   its section is dropped when it is absent. Refresh details, for the job or one child, is offered
    only while that job is not in progress. A video with automatic retries spent shows
    `auto_retry_attempts` out of the MAX_AUTO_RETRIES global under its status. #}
 
 {% import "partials/status_label.html" as status %}
 {% import "partials/job_actions.html" as actions %}
 
-{# The compute_*, format_* and is_in_progress helpers used here are app.py globals -- see
-   downloads_table.html. #}
+{# The compute_* and format_* helpers used here are app.py globals from jobstate. #}
 {% set effective_status = compute_effective_status(job) %}
 
 <div class="section-header">
     <h1>Job Details</h1>
-    {{ actions.job_actions(job, show_view_log=True, show_view_parent=True, show_redownload=True, show_delete=True) }}
+    {{ actions.job_actions(job) }}
 </div>
 
 <section>
+    <div class="scroll">
     <table>
         <tr>
             <th>ID</th>
@@ -47,11 +47,11 @@
         </tr>
         <tr>
             <th>Created</th>
-            <td>{{ job.created_at }}</td>
+            <td>{{ actions.moment(job.created_at) }}</td>
         </tr>
         <tr>
             <th>Completed</th>
-            <td>{{ job.completed_at or '-' }}</td>
+            <td>{{ actions.moment(job.completed_at) if job.completed_at else '-' }}</td>
         </tr>
         <tr>
             <th>Channel</th>
@@ -122,12 +122,14 @@
             {% endif %}
         </tr>
     </table>
+    </div>
 </section>
 
 <section>
     <h2>Child Items</h2>
     {# A playlist/channel parent has these once it has expanded; a single video never does. #}
     {% if job.children %}
+        <div class="scroll" tabindex="0" role="region" aria-label="Child items">
         <table>
             <thead>
                 <tr>
@@ -158,21 +160,14 @@
                         <td>{{ child.progress or '-' }}</td>
                         <td>{{ child.speed or '-' }}</td>
                         <td>{{ child.playlist_index or '-' }}</td>
-                        <td>{{ child.created_at }}</td>
-                        {# Refresh just this one video's metadata/NFO without having to redownload
-                           the whole parent playlist/channel; not while the child is in progress,
-                           which the route refuses. #}
-                        <td>
-                            {% if not is_in_progress(child) %}
-                                <form action="/job/{{ child.id }}/redownload" method="post" style="margin:0;">
-                                    <button class="button-secondary">Fetch Metadata</button>
-                                </form>
-                            {% endif %}
-                        </td>
+                        <td>{{ actions.moment(child.created_at) }}</td>
+                        {# Just this one video, without redoing the whole playlist or channel. #}
+                        <td>{{ actions.refresh_details(child) }}</td>
                     </tr>
                 {% endfor %}
             </tbody>
         </table>
+        </div>
     {% else %}
         <p>No child items for this job.</p>
     {% endif %}
@@ -180,7 +175,7 @@
 
 {% if job_log %}
 <section>
-    {# The tail only; the View Log button opens the whole thing. #}
+    {# The tail only; the View log button opens the whole thing. #}
     <h2>Recent log output</h2>
     <div class="log-output">{{ job_log }}</div>
 </section>

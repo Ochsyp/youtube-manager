@@ -92,12 +92,18 @@ the settings and how the containers stop.
 
 Open the UI under the name the proxy serves it at.
 
-- **Queue a download:** paste a YouTube URL, pick Single Video, Playlist Download or Channel
-  Download, and click Add. The type must match the URL, or the UI says what the URL is.
+- **Queue a download:** paste a YouTube address and click Download. The page picks Video, Playlist
+  or Channel by the address, and you can change it. An address that does not fit stays in the
+  field with the reason under it.
 - **Subscribe:** on the Subscriptions page, add a channel or playlist URL. Choose whether to
   backfill the uploads that already exist.
-- **Follow a job:** the queue shows progress; a job's page shows its log. History lists what
-  finished.
+- **Follow a download:** the start page shows what runs, what waits and what did not finish. A
+  failure says why, and when the next automatic try comes. A download's page shows its log, and
+  History lists what finished.
+- **Rarer actions** are behind the "…" button of a row or a list, such as Remove, Cancel all and
+  Select several.
+- **Find finished files:** when a download failed although its file is in the library, click Check
+  the library for finished files on the History page.
 
 ### Check that it works
 
@@ -156,7 +162,7 @@ warning in step 1 applies. To try an update on a copy of the database first, see
 Each module and script says what it does in its first lines.
 
 ```text
-youtube_manager/      the app: web UI (app.py), worker, organizer, database, templates/
+youtube_manager/      the app: web UI (app.py), worker, organizer, database, templates/, static/
 tests/                the pytest suite; schemas/ holds each schema version for the migration tests
 ci/, scripts/         what CI runs: the test stage and the image smoke test
 docs/                 deployment, backups and the writing rules

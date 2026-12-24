@@ -1,63 +1,93 @@
-{# The one place that decides which actions a job offers, so a row in the table and the job's own
-   page can never disagree about what is available. Imported as `actions`; the macro takes the job
-   plus a flag per action only some callers want, and reads no page context of its own; a flag
-   asking for Fetch Metadata still shows nothing while the job is in progress. The status helpers
-   and status sets it uses are app.py globals -- see partials/downloads_table.html. #}
+{# The one place that decides which actions a job offers, so a row in a list and the job's own page
+   can never disagree about what is available. Imported as `actions`. Each action has its own macro,
+   which renders nothing when the action does not apply; job_actions() puts them side by side. The
+   macros read no page context; the status helpers and sets they use are app.py globals. The ids
+   let app.js give the keyboard its place back after a refresh. #}
 
-{% macro job_actions(job, show_view_log=True, show_view_parent=True, show_redownload=False, show_delete=False) %}
-    {% set effective_status = compute_effective_status(job) %}
+{# What the pages call a job: its title, or its address until the worker has looked the title up. #}
+{% macro job_name(job) -%}
+    {{ job.title or (job.url or 'Download ' ~ job.id) | replace('https://www.', '', 1) }}
+{%- endmacro %}
 
+{# A stored time. app.js shows it in the device's own time zone. #}
+{% macro moment(value) -%}
+    <time datetime="{{ value | isotime }}">{{ value | utc_text }}</time>
+{%- endmacro %}
+
+{# The row's checkbox for the bulk actions, which belong to #bulk-form. The data-* attributes say
+   which of them the row accepts; the conditions are those of the macros below. #}
+{% macro row_checkbox(job) -%}
+    <input type="checkbox" name="job_ids" value="{{ job.id }}" form="bulk-form" class="row-select"
+           id="job-{{ job.id }}-select" aria-label="Select {{ job_name(job) }}"
+           data-cancelable="{{ '1' if is_in_progress(job) else '0' }}"
+           data-retriable="{{ '1' if is_retriable(job) else '0' }}"
+           data-redownloadable="{{ '1' if not job.parent_id and not is_in_progress(job) else '0' }}"
+           data-deletable="{{ '1' if is_deletable(job) else '0' }}"
+           data-has-files="{{ '1' if has_files(job) else '0' }}"
+           onchange="updateBulkActionButtons()">
+{%- endmacro %}
+
+{# Cancel, for a job in progress. #}
+{% macro cancel(job) %}
+    {% if is_in_progress(job) %}
+        <form action="/cancel/{{ job.id }}" method="post">
+            <button id="job-{{ job.id }}-cancel" class="quiet" aria-label="Cancel {{ job_name(job) }}">Cancel</button>
+        </form>
+    {% endif %}
+{% endmacro %}
+
+{# Retry, when it would reset something: a job that failed or was cancelled, or a playlist or
+   channel with a video that did, even while another video runs. See jobstate.is_retriable. #}
+{% macro retry(job, label='Retry') %}
+    {% if is_retriable(job) %}
+        <form action="/retry/{{ job.id }}" method="post">
+            <button id="job-{{ job.id }}-retry">{{ label }}</button>
+        </form>
+    {% endif %}
+{% endmacro %}
+
+{# Fetches the details again and rewrites the NFO, keeping a video file already on disk (see
+   worker.redownload_or_rename). Not while the job is in progress, when the route refuses it. A
+   video of a playlist has no children, and as a row of its parent's page none are loaded to ask. #}
+{% macro refresh_details(job) %}
+    {% if not is_in_progress(job) %}
+        <form action="/job/{{ job.id }}/redownload" method="post">
+            <button id="job-{{ job.id }}-refresh">{{ 'Refresh details of all videos' if not job.parent_id and job.children else 'Refresh details' }}</button>
+        </form>
+    {% endif %}
+{% endmacro %}
+
+{# Removes the finished files, if any, and a partial download, and takes the job off every list.
+   jobstate.is_deletable says when it is offered. #}
+{% macro remove(job) %}
+    {% if is_deletable(job) %}
+        {% set question = 'Delete this download and its file(s)? This cannot be undone.' if has_files(job)
+           else 'Remove this entry from the list? It has no finished file, and a partial download is deleted.' %}
+        <form action="/job/{{ job.id }}/delete" method="post" onsubmit='return confirm({{ question | tojson }});'>
+            <button id="job-{{ job.id }}-remove" class="danger">{{ 'Delete files' if has_files(job) else 'Remove' }}</button>
+        </form>
+    {% endif %}
+{% endmacro %}
+
+{# Three dots that open the rarer actions, which the caller puts between call and endcall. #}
+{% macro menu(id, label) %}
+    <details class="menu" id="{{ id }}">
+        <summary id="{{ id }}-dots" aria-label="{{ label }}">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+        </summary>
+        <div>{{ caller() }}</div>
+    </details>
+{% endmacro %}
+
+{% macro job_actions(job, show_view_log=True, show_view_parent=True) %}
     <div class="job-actions">
-        {# Cancel is available only for active or in-progress jobs. Uses the shared status list
-           from jobstate so this can never drift from queue_section.html's bulk Cancel All check. #}
-        {% if effective_status in CANCELABLE_EFFECTIVE_STATUSES %}
-            <form action="/cancel/{{ job.id }}" method="post" style="margin:0;">
-                <button class="button-danger">Cancel</button>
-            </form>
-        {% endif %}
-
-        {# Retry is shown when it would reset something: a job that failed or was cancelled, or --
-           for a playlist/channel parent with children -- any child that did, even when the
-           parent's own effective_status reads 'completed' because another child succeeded, and
-           never on a parent none of whose children did. See jobstate.is_retriable. #}
-        {% if is_retriable(job) %}
-            <form action="/retry/{{ job.id }}" method="post" style="margin:0;">
-                <button class="button-secondary">Retry</button>
-            </form>
-        {% endif %}
-
-        {% if show_view_log %}
-            <form action="/job/{{ job.id }}/log" method="get" style="margin:0;">
-                <button class="button-secondary">View Log</button>
-            </form>
-        {% endif %}
-
+        {{ cancel(job) }}
+        {{ retry(job) }}
+        {% if show_view_log %}<a class="button" href="/job/{{ job.id }}/log">View log</a>{% endif %}
         {% if show_view_parent and job.parent %}
-            <form action="/job/{{ job.parent.id }}" method="get" style="margin:0;">
-                <button class="button-secondary">View Parent Job</button>
-            </form>
+            <a class="button" href="/job/{{ job.parent.id }}">View parent job</a>
         {% endif %}
-
-        {# Re-runs yt-dlp for this job's URL and rewrites its NFO, keeping the video file
-           already on disk (see worker.redownload_or_rename). Offered on child videos too, so
-           one video's metadata can be refreshed without redoing its whole parent; the label
-           says which of the two a click will do. Hidden while the job is in progress, which is
-           when app.request_job_redownload refuses it, by the same jobstate.is_in_progress. #}
-        {% if show_redownload and not is_in_progress(job) %}
-            <form action="/job/{{ job.id }}/redownload" method="post" style="margin:0;">
-                <button class="button-secondary">{{ 'Fetch Metadata for All Children' if job.children else 'Fetch Metadata' }}</button>
-            </form>
-        {% endif %}
-
-        {# Delete removes the downloaded file(s), if any, and marks the job deleted, which no list
-           shows. jobstate.is_deletable says when it is offered. #}
-        {% if show_delete and is_deletable(job) %}
-            {% set confirm_text = 'Delete this download and its file(s)? This cannot be undone.' if has_files(job)
-               else 'Remove this entry from the list? It has no finished file.' %}
-            <form action="/job/{{ job.id }}/delete" method="post" style="margin:0;"
-                  onsubmit='return confirm({{ confirm_text | tojson }});'>
-                <button class="button-danger">{{ 'Delete' if has_files(job) else 'Remove' }}</button>
-            </form>
-        {% endif %}
+        {{ refresh_details(job) }}
+        {{ remove(job) }}
     </div>
 {% endmacro %}

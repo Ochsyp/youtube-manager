@@ -7,6 +7,43 @@ describes.
 
 ## [Unreleased]
 
+### Added
+
+- The UI has a logo, an icon in the browser tab and one for a phone's home screen.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- The UI follows the device's light or dark setting.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- The start page says why a download failed in plain words, and when the next automatic try
+  comes. It also lists what finished in the last 24 hours, up to five.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- Pasting an address picks Video, Playlist or Channel. The choice can still be changed.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- A page that refreshes itself says when it lost its connection, and since when.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+
+### Changed
+
+- The start page has a new look that also fits a phone: the running download on top, then the rest.
+  Rarer actions are behind a "…" button, and checkboxes appear after Select several.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- Cancel all asks first.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- A refused address stays in the field with the reason under it, and a refusal is red. Messages
+  stay until closed; they used to vanish after ten seconds.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- Times are shown in the device's own time zone instead of UTC.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- Fetch Metadata is now called Refresh details. Sweep existing files is now called Check the
+  library for finished files and is on the History page.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+
+### Fixed
+
+- A wide table on a phone scrolls in its own box. The whole page used to scroll sideways.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+- The question before Remove says that a partial download is deleted too.
+  ([#91](https://github.com/Ochsyp/youtube-manager/pull/91))
+
 ## [1.2.9] - 2026-12-22
 
 A patch release with four fixes, among them the library refresh on Jellyfin 12. It changes no

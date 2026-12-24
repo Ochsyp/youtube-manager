@@ -304,7 +304,7 @@ def test_job_page_shows_auto_retry_count(client, db, make_job, library):
     assert f'auto-retry 5/{MAX_AUTO_RETRIES}' in client.get(f'/job/{parent.id}').text
 
 
-# Fetch Metadata gives each video it resets its full count back, for a single video given up on
+# Refresh details gives each video it resets its full count back, for a single video given up on
 # and for each video of a playlist.
 def test_redownload_resets_attempts(client, db, make_job, library):
     gone = failed_video(make_job, V1, auto_retry_attempts=MAX_AUTO_RETRIES)

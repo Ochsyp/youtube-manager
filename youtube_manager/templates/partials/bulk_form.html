@@ -1,0 +1,4 @@
+{# The one form behind every row checkbox and bulk button, which name it with the HTML `form`
+   attribute, since a form cannot stand inside a row's own forms. Requires `return_to`, where a bulk
+   action lands afterwards: "/" or "/history", with its page number (app.safe_return_path). #}
+<form id="bulk-form" method="post"><input type="hidden" name="return_to" value="{{ return_to }}"></form>

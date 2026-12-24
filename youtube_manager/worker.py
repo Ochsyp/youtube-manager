@@ -49,6 +49,7 @@ from youtube_manager.jobstate import (
     RESTART_RECOVERY_STATUSES,
     SKIPPED_STATUS,
     TERMINAL_STATUS_SET,
+    UNSUPPORTED_URL_ERROR,
     WORKER_PICKUP_STATUSES,
     apply_status_update_to_hierarchy,
     child_jobs,
@@ -1962,10 +1963,6 @@ def create_download_jobs_for_subscription(
 # RETRY_BACKOFF_MAX_SECONDS.
 def auto_retry_delay(attempts: int) -> timedelta:
     return timedelta(seconds=min(RETRY_INTERVAL_SECONDS * 2 ** attempts, RETRY_BACKOFF_MAX_SECONDS))
-
-
-# yt-dlp's error for an address it can never download, alone or after the warnings of a lookup.
-UNSUPPORTED_URL_ERROR = re.compile(r'^ERROR: (?:\[[^\]]*\] )?Unsupported URL\b', re.MULTILINE)
 
 
 # Retry failed videos with doubling waits; a cancel, pending or done, on a video or its top row is
