@@ -4,8 +4,8 @@
 # Image smoke test
 #
 # Checks one built image on one platform: the package imports, yt-dlp, deno and ffmpeg run, the
-# web UI answers /health, and the worker finds its components, reaches its main loop under tini
-# and stops on SIGTERM. It then stops a worker during a hanging lookup and a hanging download,
+# web UI answers /health and serves its style, script and icons, and the worker finds its
+# components, reaches its main loop under tini and stops on SIGTERM. It then stops a worker during a hanging lookup and a hanging download,
 # with tests/fakes/yt_dlp_fake.py standing in for yt-dlp, so no call reaches YouTube. CI runs it
 # for each architecture before anything is pushed.
 # Usage: smoke-test-image.sh IMAGE [PLATFORM], such as ytm-smoke:arm64 linux/arm64.
@@ -29,8 +29,9 @@ TIMEOUT="${SMOKE_TIMEOUT:-300}"
 # a few seconds; the limit leaves room for a slow runner and stays under the 60 s grace period.
 STOP_LIMIT="${SMOKE_STOP_LIMIT:-20}"
 
-# The fake yt-dlp in the checkout this script belongs to.
-FAKE_YTDLP="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tests/fakes/yt_dlp_fake.py"
+# The checkout this script belongs to, for the fake yt-dlp and the files the web UI must serve.
+CHECKOUT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+FAKE_YTDLP="$CHECKOUT/tests/fakes/yt_dlp_fake.py"
 
 # Unique per run, so a container left by an aborted run cannot collide with these.
 WEB="ytm-smoke-web-$$"
@@ -121,6 +122,31 @@ echo "==> Web UI (default command)"
 docker_run -d --name "$WEB" "${USER_ENV[@]}" "${MOUNTS[@]}" "$IMAGE" >/dev/null
 wait_until "$WEB" "/health" web_healthy
 echo "/health answers"
+
+# Fetches PATH from the web UI, inside its own container.
+web_get() {
+    docker exec "$WEB" curl -fsS "http://127.0.0.1:8080$1"
+}
+
+# The image must hold every static file and serve it unchanged; without one the pages lose their
+# look or their script while /health still answers.
+echo "==> Static files"
+for file in "$CHECKOUT"/youtube_manager/static/*; do
+    name="${file##*/}"
+    if ! web_get "/static/$name" | cmp - "$file"; then
+        echo "/static/$name is missing from the image or differs" >&2
+        exit 1
+    fi
+    echo "/static/$name is served"
+done
+web_get /favicon.ico | cmp - "$CHECKOUT/youtube_manager/static/favicon.ico"
+page="$(web_get /)"
+for name in style.css app.js logo.svg icon-180.png site.webmanifest; do
+    if [[ "$page" != *"/static/$name?v="* ]]; then
+        echo "the start page does not load /static/$name" >&2
+        exit 1
+    fi
+done
 
 echo "==> Worker"
 # /tmp is a tmpfs, as compose.example.yaml mounts it, so entrypoint.sh creates the cache directory
