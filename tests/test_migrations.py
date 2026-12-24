@@ -476,7 +476,9 @@ def test_migration_2_adds_columns_and_index_idempotently(empty_db, tmp_path):
     fresh = tmp_path / 'fresh.db'
     connection = open_file(fresh)
     try:
-        connection.executescript((SCHEMAS_DIR / 'v2.sql').read_text(encoding='utf-8'))
+        connection.executescript(
+            (SCHEMAS_DIR / f'v{CURRENT_VERSION}.sql').read_text(encoding='utf-8')
+        )
     finally:
         connection.close()
     assert schema_signature(empty_db) == schema_signature(fresh)
@@ -1164,28 +1166,30 @@ def test_step_3_indexes_are_the_orm_indexes():
 
 
 # A version 2 file without the four indexes, as one upgraded from before 1.0 can be, gets them from
-# step 3 and ends with exactly the frozen version 3 schema.
-def test_migration_3_brings_a_v2_file_to_the_frozen_v3_schema(empty_db, tmp_path):
+# step 3 and ends with exactly the frozen schema of this release.
+def test_migration_3_indexes_bring_a_v2_file_to_the_frozen_schema(empty_db, tmp_path):
     build_frozen_database(empty_db, 2, rows=((1, None, None, '2026-11-01 10:00:00.000000'),))
     drop_step_3_indexes(empty_db)
 
     database.initialize_database()
 
-    assert stored_version(empty_db) == 3
-    assert schema_signature(empty_db) == schema_signature(frozen_file(tmp_path / 'v3.db', 3))
+    assert stored_version(empty_db) == CURRENT_VERSION
+    current = frozen_file(tmp_path / 'current.db', CURRENT_VERSION)
+    assert schema_signature(empty_db) == schema_signature(current)
 
 
 # A file as a 1.0.x release made it, but without the four indexes, the gap a database from before
-# 1.0 without the unique youtube_id index fell into, ends with exactly the frozen version 3 schema.
-def test_unversioned_file_without_indexes_upgrades_to_the_frozen_v3_schema(empty_db, tmp_path):
+# 1.0 without the unique youtube_id index fell into, ends with exactly this release's frozen schema.
+def test_unversioned_file_without_indexes_upgrades_to_the_frozen_schema(empty_db, tmp_path):
     build_frozen_database(empty_db, 1, rows=((1, None, None, '2026-11-01 10:00:00.000000'),))
     drop_step_3_indexes(empty_db)
     set_stored_version(empty_db, 0)
 
     database.initialize_database()
 
-    assert stored_version(empty_db) == 3
-    assert schema_signature(empty_db) == schema_signature(frozen_file(tmp_path / 'v3.db', 3))
+    assert stored_version(empty_db) == CURRENT_VERSION
+    current = frozen_file(tmp_path / 'current.db', CURRENT_VERSION)
+    assert schema_signature(empty_db) == schema_signature(current)
 
 
 # A schema from before versions whose downloads.youtube_id was never UNIQUE, so step 1 does not
@@ -1244,7 +1248,7 @@ def test_failed_migration_3_leaves_v2_untouched_and_its_backup(empty_db, monkeyp
     assert stored_version(empty_db) == 2
     assert schema_signature(empty_db) == before
     assert index_names('downloads') == {'idx_download_updated_at'}
-    [backup] = copies('pre-v3-from-v2')
+    [backup] = copies(f'pre-v{CURRENT_VERSION}-from-v2')
     assert stored_version(backup) == 2
     assert schema_signature(backup) == before
     connection = open_file(backup)
@@ -1252,6 +1256,45 @@ def test_failed_migration_3_leaves_v2_untouched_and_its_backup(empty_db, monkeyp
         assert connection.execute('SELECT * FROM downloads ORDER BY id').fetchall() == rows_before
     finally:
         connection.close()
+
+
+# A version 3 file with a subscription gains check_problem, empty, through step 4 and ends with exactly
+# the frozen version 4 schema; the copy taken before it is still at version 3. Run again, the step
+# changes nothing. The release before writes to the result as it always did, without the column.
+def test_migration_4_adds_check_problem_and_keeps_the_release_before_working(empty_db, tmp_path):
+    build_frozen_database(empty_db, 3)
+    insert = (
+        'INSERT INTO subscriptions (type, url, enabled, backfill_existing, last_checked)'
+        " VALUES ('channel', ?, 1, 1, '2026-12-01 10:00:00.000000')"
+    )
+    connection = open_file(empty_db)
+    try:
+        connection.execute(insert, ('https://www.youtube.com/@example',))
+        connection.commit()
+    finally:
+        connection.close()
+
+    database.initialize_database()
+    with database._autocommit_connection() as conn:
+        with database._immediate_transaction(conn):
+            database.migrate_to_4(conn)
+
+    assert schema_signature(empty_db) == schema_signature(frozen_file(tmp_path / 'v4.db', 4))
+    [backup] = copies(f'pre-v{CURRENT_VERSION}-from-v3')
+    assert stored_version(backup) == 3
+    connection = open_file(empty_db)
+    try:
+        connection.execute(insert, ('https://www.youtube.com/@other',))
+        connection.execute("UPDATE subscriptions SET last_checked = '2026-12-02 10:00:00.000000'")
+        connection.commit()
+        stored = connection.execute(
+            'SELECT url, last_checked, check_problem FROM subscriptions ORDER BY id').fetchall()
+    finally:
+        connection.close()
+    assert stored == [
+        ('https://www.youtube.com/@example', '2026-12-02 10:00:00.000000', None),
+        ('https://www.youtube.com/@other', '2026-12-02 10:00:00.000000', None),
+    ]
 
 
 # What get_sqlite_column_default yielded for every ORM column before it learnt quotes, dates and
@@ -1283,6 +1326,7 @@ RELEASED_COLUMN_DEFAULTS = {
     ('subscriptions', 'backfill_existing'): ' DEFAULT 1',
     ('subscriptions', 'last_checked'): '',
     ('subscriptions', 'created_at'): '',
+    ('subscriptions', 'check_problem'): '',
     ('downloads', 'id'): ' DEFAULT 0',
     ('downloads', 'url'): ' DEFAULT NULL',
     ('downloads', 'request_type'): " DEFAULT 'video'",

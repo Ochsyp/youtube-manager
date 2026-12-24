@@ -4,7 +4,8 @@
 # Pins subscription checks: only a successful id scan records a baseline, no yt-dlp call runs in a
 # write transaction, a periodic channel scan reads only the newest uploads unless 50 or more
 # are new, web edits during a check survive, non-video rows retire at startup, repairs never fail
-# a parent, and "Get older videos now" queues a back catalogue in scan order. Nothing runs yt-dlp.
+# a parent, "Get older videos now" queues a back catalogue in scan order, and a failed check stores
+# one word for why, which the next good one clears. Nothing runs yt-dlp.
 # -------------------------------------------------------
 
 import json
@@ -1006,6 +1007,8 @@ def test_uploads_playlist_failure_falls_back_to_channel_url(caplog, monkeypatch,
     assert worker._subscription_failures == {subscription_id: 1}
     [warning] = messages_at(caplog, logging.WARNING)
     assert 'HTTP Error 503' in warning and 'uploads playlist: ERROR' in warning
+    # The channel's own address decides: a missing uploads playlist alone does not make it gone.
+    assert stored_subscription(db, subscription_id).check_problem == 'other'
 
 
 # Through the uploads playlist a channel's back catalogue is one newest-first listing of every
@@ -1069,3 +1072,161 @@ def test_racing_duplicate_subscription_gets_a_message(client, db):
     assert 'You already have this subscription.' in client.get('/subscriptions').text
     with db() as session:
         assert session.query(Subscription).filter(Subscription.url == url).count() == 1
+
+
+# =======================================================
+#                    WHY A CHECK FAILED
+# =======================================================
+
+GONE = ([], 'ERROR: [youtube:tab] PLx: YouTube said: The playlist does not exist.')
+LIMITED = ([], 'ERROR: [youtube:tab] PLx: Unable to download API page: HTTP Error 429: Too Many Requests')
+
+# An error with everything that must not leave the log.
+SECRET_ERROR = (
+    'ERROR: [youtube:tab] @example: Unable to connect to proxy '
+    'http://user:made-up-password@proxy.example.test:3128 (cookie SID=made-up-cookie)'
+)
+
+
+# A failed check stores its word, another cause replaces it, and a check that works clears it together
+# with the new check time, which no failure touches.
+def test_check_problem_is_set_replaced_and_cleared(monkeypatch, db):
+    subscription_id = make_subscription(db, channel_id=make_channel(db), last_checked=CHECKED_AT)
+    script_scans(monkeypatch, GONE, LIMITED, FAILED_SCAN, ([V1], None))
+    seen = []
+
+    for _ in range(4):
+        worker.check_subscriptions()
+        row = stored_subscription(db, subscription_id)
+        seen.append((row.check_problem, row.last_checked == CHECKED_AT.replace(tzinfo=None)))
+
+    assert seen == [('gone', True), ('limited', True), ('other', True), (None, False)]
+
+
+# The first lookup of a subscription that fails stores the word too, and the log gets yt-dlp's message,
+# shortened, where it used to name only the command. Its warnings are logged on their own.
+def test_failed_lookup_stores_and_logs_the_reason(caplog, monkeypatch, db):
+    subscription_id = make_subscription(db)
+    message = 'ERROR: [youtube:tab] @example: Unable to download API page: HTTP Error 404: Not Found'
+
+    # Fail as yt-dlp does for a channel that is gone.
+    def run_command(command, timeout=worker.COMMAND_TIMEOUT_SECONDS):
+        raise subprocess.CalledProcessError(1, command, '', f'WARNING: retrying\n{message}{" x" * 500}\n')
+
+    monkeypatch.setattr(worker, 'run_command', run_command)
+
+    worker.check_subscriptions()
+
+    assert stored_subscription(db, subscription_id).check_problem == 'gone'
+    warnings = messages_at(caplog, logging.WARNING)
+    assert warnings[0] == 'WARNING: retrying'
+    assert message in warnings[1] and len(warnings[1]) < 600
+
+
+# Metadata without an id and an unexpected exception store 'other': the log says why. The lookup's
+# half-made channel row is rolled back first, or storing the word would wait for its write lock.
+def test_other_failures_store_other(caplog, monkeypatch, db):
+    lookup = make_subscription(db, 'playlist')
+    scan = make_subscription(db, url=OTHER_CHANNEL_URL, channel_id=make_channel(db, OTHER_CHANNEL_YOUTUBE_ID))
+    channel_only = {key: CHANNEL_METADATA[key] for key in ('channel_id', 'channel', 'channel_url')}
+    fake_run_command(monkeypatch, metadata=channel_only)
+
+    # Fail in a way no check expects.
+    def broken_scan(url, playlist_items=None):
+        raise RuntimeError('unexpected')
+
+    monkeypatch.setattr(worker, 'scan_video_ids', broken_scan)
+
+    worker.check_subscriptions()
+
+    assert stored_subscription(db, lookup).check_problem == 'other'
+    assert stored_subscription(db, scan).check_problem == 'other'
+    assert not any('could not store' in message for message in messages_at(caplog, logging.WARNING))
+
+
+# Nothing of an error but its word reaches the database or the page: no password, address or cookie.
+def test_check_problem_keeps_secrets_out(client, monkeypatch, empty_db, db):
+    subscription_id = make_subscription(db, channel_id=make_channel(db))
+    script_scans(monkeypatch, ([], SECRET_ERROR))
+
+    worker.check_subscriptions()
+
+    assert stored_subscription(db, subscription_id).check_problem == 'offline'
+    connection = sqlite3.connect(str(empty_db))
+    try:
+        stored = '\n'.join(connection.iterdump())
+    finally:
+        connection.close()
+    page = client.get('/subscriptions').text
+    assert 'The worker had no connection to YouTube.' in page
+    for secret in ('made-up-password', 'proxy.example.test', 'made-up-cookie'):
+        assert secret not in stored and secret not in page
+
+
+# What the web app did during a failing check wins: a subscription switched off keeps no word, a new one
+# that got the freed id of a deleted one does not inherit it, and a deleted one stops nothing.
+@pytest.mark.parametrize('change', ['switch off', 'delete', 'replace'])
+def test_change_during_a_failing_check_wins(monkeypatch, db, change):
+    subscription_id = make_subscription(db, channel_id=make_channel(db))
+
+    # Change the row as the web app does, then report the channel gone.
+    def scan(url, playlist_items=None):
+        if change == 'switch off':
+            update_subscription(db, subscription_id, enabled=False)
+        else:
+            with db() as session:
+                session.delete(session.get(Subscription, subscription_id))
+                session.commit()
+            if change == 'replace':
+                assert make_subscription(db, url=OTHER_CHANNEL_URL) == subscription_id
+        return GONE
+
+    monkeypatch.setattr(worker, 'scan_video_ids', scan)
+
+    worker.check_subscriptions()
+
+    with db() as session:
+        assert [row.check_problem for row in session.query(Subscription)] == (
+            [] if change == 'delete' else [None])
+
+
+# A check that worked clears the word even when "Get older videos now" during it keeps its time from
+# being stored: that check did not fail.
+def test_working_check_clears_the_reason_when_changed_meanwhile(client, monkeypatch, db):
+    subscription_id = make_subscription(
+        db, channel_id=make_channel(db), last_checked=CHECKED_AT, check_problem='gone')
+
+    # Ask for the older videos while the scan runs.
+    def scan(url, playlist_items=None):
+        client.post(f'/subscriptions/{subscription_id}/backfill-now')
+        return [V1], None
+
+    monkeypatch.setattr(worker, 'scan_video_ids', scan)
+
+    worker.check_subscriptions()
+
+    row = stored_subscription(db, subscription_id)
+    assert (row.last_checked, row.check_problem) == (None, None)
+
+
+# A database that refuses the word costs a WARN, not the checks after it.
+def test_unstorable_problem_does_not_stop_the_checks(caplog, monkeypatch, db):
+    make_subscription(db, channel_id=make_channel(db))
+    other = make_subscription(
+        db, url=OTHER_CHANNEL_URL, channel_id=make_channel(db, OTHER_CHANNEL_YOUTUBE_ID))
+    script_scans(monkeypatch, GONE, ([V1], None))
+    session_class, opened = worker.Session, []
+
+    # The check opens the first session; the second, for the word, fails.
+    def session():
+        opened.append(True)
+        if len(opened) == 2:
+            raise sqlite3.OperationalError('database is locked')
+        return session_class()
+
+    monkeypatch.setattr(worker, 'Session', session)
+
+    worker.check_subscriptions()
+
+    assert any('could not store' in message for message in messages_at(caplog, logging.WARNING))
+    assert stored_subscription(db, other).last_checked is not None

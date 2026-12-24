@@ -224,6 +224,9 @@ class Subscription(Base):
     backfill_existing = Column(Boolean, nullable=False, default=True)
     last_checked = Column(DateTime)
     created_at = Column(DateTime, default=utcnow)
+    # Why the last check failed, NULL once one worked: a word of jobstate.CHECK_PROBLEMS or
+    # CHECK_PROBLEM_OTHER, never the error's own text, which can hold addresses or credentials.
+    check_problem = Column(String)
 
     channel = relationship('Channel', back_populates='subscriptions')
     playlist = relationship('Playlist', back_populates='subscriptions')
@@ -320,7 +323,7 @@ Index('idx_download_updated_at', Download.updated_at)
 # release reads the same way. Anything else (a dropped, renamed or retyped column, a NOT NULL column
 # without a DDL default, a UNIQUE or CHECK constraint) takes the next hundred and ships in a major
 # release (CONTRIBUTING, Schema changes).
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Pre-migration copies kept per tag pre-v<new version>-from-v<old version>. A failing start takes
 # one each time; the tag names the version copied, so a partly migrated file never pushes out the
@@ -599,11 +602,20 @@ def migrate_to_3(conn) -> None:
         conn.execute(text(f'CREATE INDEX IF NOT EXISTS {name} ON downloads ({columns})'))
 
 
+# Migration 4, through `conn`: the column for why a subscription's check failed, where missing
+# (migration 1 adds today's columns). Nullable, so the release before it runs on the result.
+def migrate_to_4(conn) -> None:
+    columns = {row[1] for row in conn.execute(text('PRAGMA table_info(subscriptions)'))}
+    if 'check_problem' not in columns:
+        conn.execute(text('ALTER TABLE subscriptions ADD COLUMN check_problem VARCHAR'))
+
+
 # The step that brings a database to each schema version, keyed by that version.
 MIGRATIONS = {
     1: migrate_to_1,
     2: migrate_to_2,
     3: migrate_to_3,
+    4: migrate_to_4,
 }
 
 

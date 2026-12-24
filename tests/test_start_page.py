@@ -108,6 +108,8 @@ def test_running_video_and_its_position():
      'This address is no video, playlist or channel.'),
     ('ERROR: unable to write data: [Errno 28] No space left on device', 'The disk is full.'),
     ('No yt-dlp output for 600s', 'The download stood still and was stopped.'),
+    ('ERROR: unable to download video data: <urlopen error [Errno -3] Temporary failure in name '
+     'resolution>', 'The worker had no connection to YouTube.'),
     (ALL_SKIPPED_ERROR, ALL_SKIPPED_ERROR),
     (None, 'No reason was recorded.'),
     ('  ', 'No reason was recorded.'),

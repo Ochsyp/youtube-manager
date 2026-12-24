@@ -125,7 +125,7 @@ def test_subscription_check_stops_between_subscriptions(db, monkeypatch, heartbe
     def scan(session, subscription, playlist_items):
         calls.append(subscription.id)
         worker._shutdown.set()
-        return [], None, subscription.url
+        return [], None, subscription.url, None
 
     monkeypatch.setattr(worker, 'scan_subscription', scan)
 

@@ -165,7 +165,7 @@ def test_metadata_lookups_keep_ytdlp_warnings(monkeypatch):
 
     assert worker.discover_metadata(job) == {}
     # An empty info dict carries no channel id, so the resolve fails without touching a session.
-    assert worker.resolve_subscription_target(None, subscription) is False
+    assert worker.resolve_subscription_target(None, subscription) == 'other'
 
     assert len(commands) == 2
     assert not any('--no-warnings' in command for command in commands)

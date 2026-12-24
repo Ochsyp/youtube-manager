@@ -7,6 +7,29 @@ describes.
 
 ## [Unreleased]
 
+The first start migrates the database to schema version 4, which adds one column. It copies the
+database to `backups/` first, so the volume needs room for one more copy. Upgrade the web UI and the
+worker in one step, as `docker compose up -d` does. Going back to 1.3.0 needs no step: it logs a
+warning about the newer schema. After going forward again, an old reason can show until the next
+check of that subscription.
+
+### Added
+
+- A subscription says why its checks fail. Gone or private shows after the first failed check; request
+  limits, no connection and the rest after two hours. Only one word for the reason is stored.
+  ([#94](https://github.com/Ochsyp/youtube-manager/pull/94))
+- A failed download says when the worker had no connection to YouTube, instead of showing yt-dlp's
+  error line.
+  ([#94](https://github.com/Ochsyp/youtube-manager/pull/94))
+
+### Fixed
+
+- When the first lookup of a subscription fails, the worker's log has yt-dlp's message. It had only
+  the command that failed, although the Subscriptions page pointed to the log for the reason.
+  ([#94](https://github.com/Ochsyp/youtube-manager/pull/94))
+- A subscription whose first check failed no longer says "First check still to come".
+  ([#94](https://github.com/Ochsyp/youtube-manager/pull/94))
+
 ## [1.3.0] - 2026-12-24
 
 A new look for every page of the web UI, on a desktop, on a phone and in the dark. It changes no

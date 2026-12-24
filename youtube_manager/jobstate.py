@@ -438,26 +438,77 @@ UNSUPPORTED_URL_ERROR = re.compile(r'^ERROR: (?:\[[^\]]*\] )?Unsupported URL\b',
 # What the worker puts before the error of a video it has given up on (worker.retry_failed_jobs).
 GAVE_UP_PREFIX = re.compile(r'^Gave up after \d+ automatic retries: ')
 
-# The common errors in plain words. The first match wins, so a narrower case stands before the
-# wider one that would also match it: YouTube reports a rate limit, a removal and a country block
-# all as "Video unavailable".
-FAILURE_REASONS = tuple((re.compile(pattern, re.I), words) for pattern, words in (
-    (r'rate-limited|HTTP Error 429', 'YouTube limits how much can be downloaded right now.'),
-    (r'HTTP Error 403', 'YouTube refused the download (error 403).'),
-    (r'\bprivate video|video is private', 'This video is private.'),
-    (r'not a bot', 'YouTube wants proof that no robot is asking. This often passes by itself.'),
-    (r'confirm your age', 'YouTube shows this video only after signing in.'),
-    (r'members[- ]only|join this channel', "This video is for the channel's members only."),
-    (r'(?:available|blocked).* in your country', 'This video is blocked in your country.'),
-    (r'(?:premieres|live event will begin) in', 'This video has not started yet.'),
-    (r'removed by the uploader|has been removed|account .*terminated',
-     'This video was removed from YouTube.'),
-    (r'video unavailable|video is (?:not|no longer) available',
-     'YouTube says this video is unavailable.'),
-    (r'Unsupported URL', 'This address is no video, playlist or channel.'),
-    (r'No space left on device', 'The disk is full.'),
-    (r'^No yt-dlp output for|made no progress', 'The download stood still and was stopped.'),
+# The common errors by what yt-dlp or the worker writes, each with a name for its cause. The first
+# match wins, so a narrower case stands before the wider one that would also match it: YouTube
+# reports a rate limit, a removal and a country block all as "Video unavailable". The causes that
+# pass by themselves stand before the ones that call a channel or playlist gone.
+ERROR_CAUSES = tuple((cause, re.compile(pattern, re.I)) for cause, pattern in (
+    ('limited', r'rate-limited|HTTP Error 429'),
+    ('refused', r'HTTP Error 403'),
+    ('offline', r'name resolution|name or service not known|(?:failed to|could not) resolve'
+                r'|no address associated|network is unreachable|no route to host'
+                r'|connection refused|(?:could not|unable to) connect|tunnel connection failed'
+                r'|(?:connection|read|handshake|urlopen error)\b.* timed out'),
+    ('private', r'\bprivate video|video is private'),
+    ('robot', r'not a bot'),
+    ('age', r'confirm your age'),
+    ('members', r'members[- ]only|join this channel'),
+    ('country', r'(?:available|blocked).* in your country'),
+    ('upcoming', r'(?:premieres|live event will begin) in'),
+    ('private_playlist', r'playlist is private'),
+    ('missing', r'(?:channel|playlist) (?:does not exist|was removed)|HTTP Error 404'),
+    ('removed', r'removed by the uploader|has been removed|account .*terminated'),
+    ('unavailable', r'video unavailable|video is (?:not|no longer) available'),
+    ('address', r'Unsupported URL'),
+    ('disk', r'No space left on device'),
+    ('stalled', r'^No yt-dlp output for|made no progress'),
 ))
+
+NO_CONNECTION_WORDS = 'The worker had no connection to YouTube.'
+
+# What a failed download says for each cause. One without words here shows its own error line.
+FAILURE_REASONS = {
+    'limited': 'YouTube limits how much can be downloaded right now.',
+    'refused': 'YouTube refused the download (error 403).',
+    'offline': NO_CONNECTION_WORDS,
+    'private': 'This video is private.',
+    'robot': 'YouTube wants proof that no robot is asking. This often passes by itself.',
+    'age': 'YouTube shows this video only after signing in.',
+    'members': "This video is for the channel's members only.",
+    'country': 'This video is blocked in your country.',
+    'upcoming': 'This video has not started yet.',
+    'removed': 'This video was removed from YouTube.',
+    'unavailable': 'YouTube says this video is unavailable.',
+    'address': 'This address is no video, playlist or channel.',
+    'disk': 'The disk is full.',
+    'stalled': 'The download stood still and was stopped.',
+}
+
+# Why a subscription's check failed, as Subscription.check_problem stores it: one of the words on the
+# right or CHECK_PROBLEM_OTHER, never anything of the error itself.
+CHECK_PROBLEMS = {
+    'limited': 'limited',
+    'robot': 'limited',
+    'offline': 'offline',
+    'private_playlist': 'private',
+    'missing': 'gone',
+    'removed': 'gone',
+}
+CHECK_PROBLEM_OTHER = 'other'
+
+# The problems that waiting does not solve: the page shows them after the first failed check.
+LASTING_CHECK_PROBLEMS = frozenset({'gone', 'private'})
+
+# What the Subscriptions page says for each stored problem; 'gone' reads differently for a channel.
+CHECK_PROBLEM_WORDS = {
+    'gone': 'YouTube does not find this playlist. It was deleted or made private.',
+    'private': 'This playlist is private.',
+    'limited': 'YouTube limits requests right now. This often passes by itself.',
+    'offline': NO_CONNECTION_WORDS,
+    CHECK_PROBLEM_OTHER: "The worker's log says why.",
+}
+CHANNEL_GONE_WORDS = (
+    'YouTube does not find this channel. It was deleted, or its address has changed.')
 
 # Longest text failure_reason() returns; the whole error stays on the download's own page.
 REASON_MAX_LENGTH = 200
@@ -495,24 +546,49 @@ def ordered_videos(job) -> list:
         child_jobs(job), key=lambda v: (v.playlist_index is None, v.playlist_index or 0, v.id or 0))
 
 
-# A stored error in one plain sentence. Only its ERROR lines decide when it has any, since a
-# lookup's warnings stand before them. An error in no known shape shows its own first such line
-# without yt-dlp's "[youtube] <id>:" prefix.
-def failure_reason(error: Optional[str]) -> str:
+# The lines of `error` that tell why: only its ERROR lines when it has any, since a lookup's
+# warnings stand before them.
+def reason_lines(error: Optional[str]) -> list[str]:
     text = GAVE_UP_PREFIX.sub('', (error or '').strip())
     lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return [line for line in lines if line.startswith('ERROR:')] or lines
+
+
+# The causes any of `lines` names, in the order of ERROR_CAUSES.
+def error_causes(lines: list[str]) -> list[str]:
+    return [cause for cause, pattern in ERROR_CAUSES if any(pattern.search(line) for line in lines)]
+
+
+# A download's stored error in one plain sentence. An error in no known shape shows its own first
+# line without yt-dlp's "[youtube] <id>:" prefix.
+def failure_reason(error: Optional[str]) -> str:
+    lines = reason_lines(error)
     if not lines:
         return 'No reason was recorded.'
-    lines = [line for line in lines if line.startswith('ERROR:')] or lines
 
-    for pattern, words in FAILURE_REASONS:
-        if any(pattern.search(line) for line in lines):
-            return words
+    for cause in error_causes(lines):
+        if cause in FAILURE_REASONS:
+            return FAILURE_REASONS[cause]
 
     reason = re.sub(r'^ERROR:\s*(?:\[[^\]]*\]\s*(?:[\w-]+:\s+)?)?', '', lines[0]) or lines[0]
     if len(reason) > REASON_MAX_LENGTH:
         reason = reason[:REASON_MAX_LENGTH - 1].rstrip() + '…'
     return reason
+
+
+# The word Subscription.check_problem stores for the `error` of a failed check.
+def check_problem(error: Optional[str]) -> str:
+    causes = error_causes(reason_lines(error))
+    return next((CHECK_PROBLEMS[cause] for cause in causes if cause in CHECK_PROBLEMS),
+                CHECK_PROBLEM_OTHER)
+
+
+# The page's sentence for a stored `problem` of a 'channel' or 'playlist' subscription. A word this
+# release does not know, which a later one may have stored, reads as CHECK_PROBLEM_OTHER.
+def check_problem_words(problem: str, subscription_type: str) -> str:
+    if problem == 'gone' and subscription_type == 'channel':
+        return CHANNEL_GONE_WORDS
+    return CHECK_PROBLEM_WORDS.get(problem, CHECK_PROBLEM_WORDS[CHECK_PROBLEM_OTHER])
 
 
 # Why a failed job stopped. A playlist or channel says how many of its videos failed, names a

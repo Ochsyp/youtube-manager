@@ -46,6 +46,7 @@ from youtube_manager.jobstate import (
     ACTIVE_STATUS_SET,
     FAILED_OR_CANCELLED,
     HISTORY_STATUSES,
+    LASTING_CHECK_PROBLEMS,
     MAX_AUTO_RETRIES,
     QUEUE_STATUSES,
     QUEUED_OR_EXPANDING,
@@ -54,6 +55,7 @@ from youtube_manager.jobstate import (
     TERMINAL_STATUS_SET,
     adopt_existing_download,
     apply_status_update_to_hierarchy,
+    check_problem_words,
     compute_effective_status,
     display_speed,
     format_children_summary,
@@ -1192,15 +1194,16 @@ def history(request: Request, page: int = 1):
 #             SUBSCRIPTION PAGE AND ACTIONS
 # =======================================================
 
-# How long a subscription that is on may go without a successful check before the page says so. A
-# failed check is only in the worker's log, and a long download holds the checks up too, so the page
-# tells the time of the last good one and not why. Four checks fit in.
+# How long a subscription that is on may go without a successful check before the page says so, with
+# the reason if the last one failed; a long download holds the checks up too. Four checks fit in.
 CHECK_OVERDUE_AFTER = timedelta(seconds=4 * SUBSCRIPTION_CHECK_INTERVAL_SECONDS)
 
 
-# How a subscription stands: 'off'; 'overdue'; 'checked'; 'asked', a known one whose older videos come
-# with the next check; or 'new', before its first check. `last_checked` is its last successful check,
-# and empty again once someone asked for the older videos.
+# How a subscription stands: 'off'; 'overdue'; 'failed', with a reason to show but no last check to
+# count from; 'checked'; 'asked', a known one whose older videos come with the next check; or 'new',
+# before its first check. A channel or playlist that is gone or private counts as overdue at once,
+# since waiting does not help. `last_checked` is its last successful check, and empty again once
+# someone asked for the older videos.
 def subscription_state(sub: Subscription, now: Optional[datetime] = None) -> str:
     now = now or datetime.now(timezone.utc)
     if not sub.enabled:
@@ -1211,18 +1214,22 @@ def subscription_state(sub: Subscription, now: Optional[datetime] = None) -> str
     since = sub.last_checked if sub.last_checked or known else sub.created_at
     if since and now - normalize_datetime(since) > CHECK_OVERDUE_AFTER:
         return 'overdue'
+    lasting = sub.check_problem in LASTING_CHECK_PROBLEMS
     if sub.last_checked:
-        return 'checked'
+        return 'overdue' if lasting else 'checked'
+    if lasting or (known and sub.check_problem):
+        return 'failed'
     return 'asked' if known and sub.backfill_existing else 'new'
 
 
 # A subscription as the page shows it. `address` is set when another one has the same name, such as
-# a second tab of the same channel.
+# a second tab of the same channel. `reason` is why the last check failed, None when nothing says so.
 class SubscriptionRow(NamedTuple):
     sub: Subscription
     name: str
     address: Optional[str]
     state: str
+    reason: Optional[str]
 
 
 # The rows for `subs`: each by the name of its playlist or channel, or by its address until the worker
@@ -1236,7 +1243,10 @@ def subscription_rows(subs: list[Subscription]) -> list[SubscriptionRow]:
     addresses = [sub.url.removeprefix('https://www.') for sub in subs]
     names = [name(sub) or address for sub, address in zip(subs, addresses)]
     return [
-        SubscriptionRow(sub, shown, address if names.count(shown) > 1 else None, subscription_state(sub))
+        SubscriptionRow(
+            sub, shown, address if names.count(shown) > 1 else None, subscription_state(sub),
+            check_problem_words(sub.check_problem, sub.subscription_type) if sub.check_problem else None,
+        )
         for sub, shown, address in zip(subs, names, addresses)
     ]
 
@@ -1344,6 +1354,9 @@ def toggle_subscription_enabled(subscription_id: int):
         if not sub:
             return redirect_refused('/subscriptions', 'Subscription not found.')
         sub.enabled = not sub.enabled
+        # A reason from before it was off may no longer hold; its next check finds out.
+        if sub.enabled:
+            sub.check_problem = None
         # The page may show a long-past last check in red, so the message says that the next is due.
         message = (
             f'Switched on. Its next check is still to come. {CHECKS_RUN_MESSAGE}'

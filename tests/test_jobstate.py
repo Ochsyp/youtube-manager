@@ -10,11 +10,59 @@ import pytest
 
 from youtube_manager.database import Download
 from youtube_manager.jobstate import (
+    check_problem,
+    check_problem_words,
     compute_effective_status,
     compute_parent_progress,
     parse_speed_value,
     resolve_parent_status,
 )
+
+
+TAB = 'ERROR: [youtube:tab] '
+
+
+# Each error of a check becomes one stored word, whatever else it says: one that passes by itself wins
+# over "not found" beside it, warnings decide nothing, and what is not recognised is 'other'. The
+# worker's own time limit for a listing says nothing about the connection.
+@pytest.mark.parametrize(('error', 'problem'), [
+    (TAB + 'PLx: YouTube said: The playlist does not exist.', 'gone'),
+    (TAB + '@x: Unable to download API page: HTTP Error 404: Not Found (caused by <HTTPError 404: '
+     'Not Found>)', 'gone'),
+    (TAB + '@x: The channel/playlist does not exist and the URL redirected to youtube.com home page',
+     'gone'),
+    (TAB + "@x: YouTube said: This account has been terminated for violating YouTube's Terms", 'gone'),
+    (TAB + 'PLx: YouTube said: This playlist is private.', 'private'),
+    (TAB + '@x: Unable to download API page: HTTP Error 429: Too Many Requests', 'limited'),
+    (TAB + '@x: Sign in to confirm you’re not a bot. Use --cookies', 'limited'),
+    (TAB + '@x: Unable to download API page: HTTP Error 404: Not Found\n'
+     + TAB + '@x: Unable to download API page: HTTP Error 429: Too Many Requests', 'limited'),
+    (TAB + '@x: Unable to download API page: <urlopen error [Errno -3] Temporary failure in name '
+     'resolution>', 'offline'),
+    (TAB + "@x: Unable to download API page: HTTPSConnection(host='www.youtube.com', port=443): Failed "
+     "to resolve 'www.youtube.com' ([Errno -2] Name or service not known)", 'offline'),
+    (TAB + '@x: Unable to download API page: <urlopen error [Errno 111] Connection refused>', 'offline'),
+    (TAB + '@x: Unable to download API page: The read operation timed out', 'offline'),
+    (TAB + '@x: Unable to download API page: <urlopen error timed out>', 'offline'),
+    (TAB + '@x: Unable to download API page: HTTP Error 503: Service Unavailable', 'other'),
+    (TAB + '@x: Unable to download API page: HTTP Error 403: Forbidden', 'other'),
+    ('WARNING: [youtube:tab] HTTP Error 404: Not Found\n' + TAB + '@x: Something new', 'other'),
+    ('Timed out after 900s scanning playlist/channel', 'other'),
+    ('', 'other'),
+    (None, 'other'),
+])
+def test_check_problem(error, problem):
+    assert check_problem(error) == problem
+
+
+# Every word a check can store has a sentence of its own, and one from a later release reads as 'other'.
+def test_check_problem_words():
+    words = {problem: check_problem_words(problem, 'playlist')
+             for problem in ('gone', 'private', 'limited', 'offline', 'other')}
+
+    assert len(set(words.values())) == len(words)
+    assert check_problem_words('gone', 'channel') != words['gone']
+    assert check_problem_words('unheard-of', 'channel') == words['other']
 
 
 # A transient Download with the given status, request type and children; `fields` sets any other
