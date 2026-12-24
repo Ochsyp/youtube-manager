@@ -23,9 +23,11 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    and_,
     create_engine,
     event,
     make_url,
+    or_,
     text,
 )
 from sqlalchemy.exc import ArgumentError
@@ -227,9 +229,32 @@ class Subscription(Base):
     # Why the last check failed, NULL once one worked: a word of jobstate.CHECK_PROBLEMS or
     # CHECK_PROBLEM_OTHER, never the error's own text, which can hold addresses or credentials.
     check_problem = Column(String)
+    # When someone asked for a check on the page, and when the last check ended, whether it worked
+    # or not. check_is_asked() tells from the two whether the request still waits. The request stays
+    # after a check that failed, so the page shows why at once, and is cleared by one that worked.
+    check_requested_at = Column(DateTime)
+    check_finished_at = Column(DateTime)
 
     channel = relationship('Channel', back_populates='subscriptions')
     playlist = relationship('Playlist', back_populates='subscriptions')
+
+
+# The condition that finds the subscriptions whose requested check has not ended yet. A check that
+# ends stamps check_finished_at no earlier than the request it answered.
+def check_is_asked():
+    return and_(
+        Subscription.check_requested_at.isnot(None),
+        or_(
+            Subscription.check_finished_at.is_(None),
+            Subscription.check_finished_at < Subscription.check_requested_at,
+        ),
+    )
+
+
+# The same question for a loaded subscription.
+def check_waits(sub: Subscription) -> bool:
+    requested, finished = map(normalize_datetime, (sub.check_requested_at, sub.check_finished_at))
+    return requested is not None and (finished is None or finished < requested)
 
 
 # One download job; a playlist/channel job also owns a child row per video.
@@ -323,7 +348,7 @@ Index('idx_download_updated_at', Download.updated_at)
 # release reads the same way. Anything else (a dropped, renamed or retyped column, a NOT NULL column
 # without a DDL default, a UNIQUE or CHECK constraint) takes the next hundred and ships in a major
 # release (CONTRIBUTING, Schema changes).
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Pre-migration copies kept per tag pre-v<new version>-from-v<old version>. A failing start takes
 # one each time; the tag names the version copied, so a partly migrated file never pushes out the
@@ -610,12 +635,22 @@ def migrate_to_4(conn) -> None:
         conn.execute(text('ALTER TABLE subscriptions ADD COLUMN check_problem VARCHAR'))
 
 
+# Migration 5, through `conn`: when a check of a subscription was asked for and when the last one
+# ended, where missing. Both nullable, so the release before it runs on the result.
+def migrate_to_5(conn) -> None:
+    columns = {row[1] for row in conn.execute(text('PRAGMA table_info(subscriptions)'))}
+    for name in ('check_requested_at', 'check_finished_at'):
+        if name not in columns:
+            conn.execute(text(f'ALTER TABLE subscriptions ADD COLUMN {name} DATETIME'))
+
+
 # The step that brings a database to each schema version, keyed by that version.
 MIGRATIONS = {
     1: migrate_to_1,
     2: migrate_to_2,
     3: migrate_to_3,
     4: migrate_to_4,
+    5: migrate_to_5,
 }
 
 

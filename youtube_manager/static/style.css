@@ -429,7 +429,7 @@ input[type=checkbox], input[type=radio] {
 /* ---------- A download and its log ---------- */
 
 .up + h1 { margin-top: 4px; margin-bottom: 16px; overflow-wrap: anywhere; }
-#job-content:focus { outline: 0; }
+#job-content:focus, #subscriptions-content:focus { outline: 0; }
 .verdict {
     margin-bottom: 28px;
     padding: 20px 24px;

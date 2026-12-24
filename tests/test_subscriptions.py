@@ -5,7 +5,8 @@
 # write transaction, a periodic channel scan reads only the newest uploads unless 50 or more
 # are new, web edits during a check survive, non-video rows retire at startup, repairs never fail
 # a parent, "Get older videos now" queues a back catalogue in scan order, and a failed check stores
-# one word for why, which the next good one clears. Nothing runs yt-dlp.
+# one word for why, which the next good one clears. A check asked for on the page runs once, between
+# two jobs. Nothing runs yt-dlp.
 # -------------------------------------------------------
 
 import json
@@ -20,7 +21,7 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 
 from youtube_manager import worker
-from youtube_manager.database import Channel, Download, Playlist, Subscription
+from youtube_manager.database import Channel, Download, Playlist, Subscription, check_waits
 from youtube_manager.jobstate import SKIPPED_STATUS
 
 # Shorter than a real channel id, so their channels have no uploads playlist and a check reads
@@ -66,6 +67,7 @@ CHANNEL_METADATA = {
 def fresh_failure_counter(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(worker, '_subscription_failures', {})
     monkeypatch.setattr(worker, '_uploads_playlist_fallbacks', set())
+    monkeypatch.setattr(worker, '_requests_run', {})
 
 
 # Messages logged at exactly `level`, in the order they were logged.
@@ -242,7 +244,7 @@ LOOP_TASKS = (
 
 # Run worker() one loop pass per `pass_times` entry (seconds after start), with no job, no signal
 # handler, and each LOOP_TASKS entry and daily snapshot check recording (name, pass time) instead of
-# running. Returns the records in call order; `snapshots`, if given, gets each DailySnapshot.
+# running; the look for requested checks records 'requested_checks'. Returns the records in call order; `snapshots`, if given, gets each DailySnapshot.
 def run_worker_passes(
     monkeypatch: pytest.MonkeyPatch, pass_times: list[float], snapshots: list | None = None,
 ) -> list[tuple[str, float]]:
@@ -273,9 +275,15 @@ def run_worker_passes(
 
     monkeypatch.setattr(worker, 'get_next_job', next_job)
     monkeypatch.setattr(worker, 'take_daily_snapshot', record_snapshot_check)
+
+    # Record one periodic task, the look for requested checks under a name of its own.
+    def record(name, asked_only):
+        calls.append(('requested_checks' if asked_only else name, clock[0] - start))
+
     for name in LOOP_TASKS:
         monkeypatch.setattr(
-            worker, name, lambda *args, name=name, **kwargs: calls.append((name, clock[0] - start)),
+            worker, name,
+            lambda *args, name=name, asked_only=False, **kwargs: record(name, asked_only),
         )
 
     worker.worker()
@@ -674,7 +682,7 @@ def test_loop_checks_daily_snapshot_every_pass(monkeypatch, db):
         ('take_daily_snapshot', 0), ('take_daily_snapshot', 1), ('take_daily_snapshot', interval),
     ]
     assert calls[-3:] == [
-        ('organizer_scan_and_process', interval), ('retry_failed_jobs', interval),
+        ('retry_failed_jobs', interval), ('requested_checks', interval),
         ('take_daily_snapshot', interval),
     ]
     assert len({id(snapshot) for snapshot in snapshots}) == 1
@@ -1230,3 +1238,226 @@ def test_unstorable_problem_does_not_stop_the_checks(caplog, monkeypatch, db):
 
     assert any('could not store' in message for message in messages_at(caplog, logging.WARNING))
     assert stored_subscription(db, other).last_checked is not None
+
+
+# =======================================================
+#                  CHECKS ASKED FOR
+# =======================================================
+
+# Click "Check now" for `subscription_id`; returns the page that answers.
+def ask_for_check(client, subscription_id: int) -> str:
+    response = client.post(f'/subscriptions/{subscription_id}/check-now')
+    assert response.status_code == 200
+    return response.text
+
+
+# Whether a check of `subscription_id` is asked for and not answered yet.
+def waits(db, subscription_id: int) -> bool:
+    return check_waits(stored_subscription(db, subscription_id))
+
+
+# The loop looks for requested checks on every pass, after a regular check that is due in the same one.
+def test_loop_looks_for_requested_checks_every_pass(monkeypatch, db):
+    interval = worker.SUBSCRIPTION_CHECK_INTERVAL_SECONDS
+
+    calls = run_worker_passes(monkeypatch, [0, 1, interval])
+
+    assert [call for call in calls if call[0] in ('check_subscriptions', 'requested_checks')] == [
+        ('requested_checks', 0), ('requested_checks', 1),
+        ('check_subscriptions', interval), ('requested_checks', interval),
+    ]
+
+
+# A requested check scans that subscription alone, as a regular check does, queues what is new, and
+# runs once. Without a request nothing is scanned or logged.
+def test_requested_check_runs_once_for_one_subscription(caplog, client, monkeypatch, db):
+    caplog.set_level(logging.INFO)
+    subscription_id = make_subscription(db, channel_id=make_channel(db), last_checked=CHECKED_AT)
+    other = make_subscription(db, url=OTHER_CHANNEL_URL, last_checked=CHECKED_AT,
+                              channel_id=make_channel(db, OTHER_CHANNEL_YOUTUBE_ID))
+    scans = script_scans(monkeypatch, ([V1], None))
+    caplog.clear()
+
+    worker.check_subscriptions(asked_only=True)
+    assert scans == [] and messages_at(caplog, logging.INFO) == []
+
+    ask_for_check(client, subscription_id)
+    assert waits(db, subscription_id)
+    worker.check_subscriptions(asked_only=True)
+    worker.check_subscriptions(asked_only=True)
+
+    assert scans == [(CHANNEL_URL, f'1:{worker.PERIODIC_CHANNEL_SCAN_LIMIT}')]
+    assert row_states(db) == [(V1, 'queued')]
+    row = stored_subscription(db, subscription_id)
+    assert row.last_checked > CHECKED_AT.replace(tzinfo=None)
+    assert row.check_requested_at is None and row.check_finished_at is not None
+    assert stored_subscription(db, other).last_checked == CHECKED_AT.replace(tzinfo=None)
+
+
+# The worker takes a requested check between two videos: not while one downloads, and before the next
+# queued one.
+def test_requested_check_waits_for_the_running_video_only(client, monkeypatch, db, make_job):
+    subscription_id = make_subscription(db, channel_id=make_channel(db), last_checked=CHECKED_AT)
+    for youtube_id in (V1, V2):
+        video_row(make_job, youtube_id)
+    events = []
+    monkeypatch.setattr(worker, '_shutdown', InstantEvent())
+    monkeypatch.setattr(worker.signal, 'signal', lambda signum, handler: None)
+    monkeypatch.setattr(worker, 'take_daily_snapshot', lambda snapshot: None)
+
+    # Stand in for a download; the first one sees the request come in.
+    def download(job):
+        events.append(f'start {job.youtube_id}')
+        if job.youtube_id == V1:
+            ask_for_check(client, subscription_id)
+        else:
+            worker._shutdown.set()
+        worker.update_job(job.id, status='completed')
+        events.append(f'end {job.youtube_id}')
+
+    # Record the scan.
+    def scan(url, playlist_items=None):
+        events.append('check')
+        return [], None
+
+    monkeypatch.setattr(worker, 'download_video', download)
+    monkeypatch.setattr(worker, 'scan_video_ids', scan)
+
+    worker.worker()
+
+    assert events == [f'start {V1}', f'end {V1}', 'check', f'start {V2}', f'end {V2}']
+
+
+# A regular check answers the request of a subscription it has still to reach, whether it works or not.
+@pytest.mark.parametrize('result', [([], None), LIMITED], ids=['works', 'fails'])
+def test_regular_check_answers_a_request(client, monkeypatch, db, result):
+    subscription_id = make_subscription(db, channel_id=make_channel(db), last_checked=CHECKED_AT)
+    scans = script_scans(monkeypatch, result)
+    ask_for_check(client, subscription_id)
+
+    worker.check_subscriptions()
+    worker.check_subscriptions(asked_only=True)
+
+    assert len(scans) == 1
+    assert not waits(db, subscription_id)
+
+
+# A request that comes in while the subscription is being checked is not answered by that check, whose
+# scan may be older than it: it gets a check of its own right after.
+@pytest.mark.parametrize('result', [([], None), LIMITED], ids=['works', 'fails'])
+def test_request_during_its_own_check_gets_another(client, monkeypatch, db, result):
+    subscription_id = make_subscription(db, channel_id=make_channel(db), last_checked=CHECKED_AT)
+    scans = []
+
+    # Ask during the first scan.
+    def scan(url, playlist_items=None):
+        scans.append(url)
+        if len(scans) == 1:
+            ask_for_check(client, subscription_id)
+        return result
+
+    monkeypatch.setattr(worker, 'scan_video_ids', scan)
+
+    worker.check_subscriptions()
+    assert waits(db, subscription_id)
+    worker.check_subscriptions(asked_only=True)
+    worker.check_subscriptions(asked_only=True)
+
+    assert len(scans) == 2
+    assert not waits(db, subscription_id)
+
+
+# "Get older videos now" during a requested check drops that check's result, so the request waits on
+# and the next pass reads the whole listing.
+def test_request_outlives_a_check_whose_result_is_dropped(client, monkeypatch, db):
+    subscription_id = make_subscription(db, channel_id=make_channel(db), last_checked=CHECKED_AT)
+    scans = []
+
+    # Ask for the older videos during the first scan.
+    def scan(url, playlist_items=None):
+        scans.append(playlist_items)
+        if len(scans) == 1:
+            client.post(f'/subscriptions/{subscription_id}/backfill-now')
+        return [V1], None
+
+    monkeypatch.setattr(worker, 'scan_video_ids', scan)
+    ask_for_check(client, subscription_id)
+
+    for _ in range(3):
+        worker.check_subscriptions(asked_only=True)
+
+    assert scans == [f'1:{worker.PERIODIC_CHANNEL_SCAN_LIMIT}', None]
+    assert not waits(db, subscription_id)
+
+
+# A stop during a requested check leaves the request for the next start.
+def test_request_survives_a_stop(client, monkeypatch, db):
+    subscription_id = make_subscription(db, channel_id=make_channel(db), last_checked=CHECKED_AT)
+    ask_for_check(client, subscription_id)
+
+    # Stand in for a scan cut off by a stop.
+    def interrupted(url, playlist_items=None):
+        raise worker.ShutdownRequested()
+
+    monkeypatch.setattr(worker, 'scan_video_ids', interrupted)
+    with pytest.raises(worker.ShutdownRequested):
+        worker.check_subscriptions(asked_only=True)
+    assert waits(db, subscription_id)
+
+    # The next start knows nothing of the last run.
+    monkeypatch.setattr(worker, '_requests_run', {})
+    script_scans(monkeypatch, ([], None))
+    worker.check_subscriptions(asked_only=True)
+    assert not waits(db, subscription_id)
+
+
+# A request whose answer cannot be stored asks YouTube once, not on every pass; the next regular check
+# answers it.
+def test_unstorable_answer_does_not_repeat_the_check(caplog, client, monkeypatch, db):
+    subscription_id = make_subscription(db, channel_id=make_channel(db), last_checked=CHECKED_AT)
+    scans = script_scans(monkeypatch, GONE, GONE)
+    ask_for_check(client, subscription_id)
+
+    # Refuse the stamp as a locked database does.
+    def refuse(*args, **kwargs):
+        raise sqlite3.OperationalError('database is locked')
+
+    with monkeypatch.context() as broken:
+        broken.setattr(worker, 'stamp_check_end', refuse)
+        worker.check_subscriptions(asked_only=True)
+    worker.check_subscriptions(asked_only=True)
+    assert len(scans) == 1 and waits(db, subscription_id)
+
+    worker.check_subscriptions()
+    assert len(scans) == 2 and not waits(db, subscription_id)
+
+
+# Switched off or deleted before its turn, a subscription is not checked; switched on again, the old
+# request is gone.
+def test_switching_off_or_deleting_drops_the_request(client, monkeypatch, db):
+    switched = make_subscription(db, channel_id=make_channel(db))
+    deleted = make_subscription(db, url=OTHER_CHANNEL_URL)
+    scans = script_scans(monkeypatch)
+    ask_for_check(client, switched)
+    ask_for_check(client, deleted)
+
+    client.post(f'/subscriptions/{switched}/toggle-enabled')
+    client.post(f'/subscriptions/delete/{deleted}')
+    worker.check_subscriptions(asked_only=True)
+    client.post(f'/subscriptions/{switched}/toggle-enabled')
+    worker.check_subscriptions(asked_only=True)
+
+    assert scans == []
+    assert not waits(db, switched)
+
+
+# A clock set back during the check does not leave the request waiting.
+def test_clock_set_back_still_answers_the_request(monkeypatch, db):
+    ahead = datetime.now(timezone.utc) + timedelta(hours=1)
+    subscription_id = make_subscription(
+        db, channel_id=make_channel(db), last_checked=CHECKED_AT, check_requested_at=ahead)
+    script_scans(monkeypatch, GONE)
+
+    worker.check_subscriptions(asked_only=True)
+
+    assert not waits(db, subscription_id)

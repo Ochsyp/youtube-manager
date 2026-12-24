@@ -1261,7 +1261,10 @@ def test_failed_migration_3_leaves_v2_untouched_and_its_backup(empty_db, monkeyp
 # A version 3 file with a subscription gains check_problem, empty, through step 4 and ends with exactly
 # the frozen version 4 schema; the copy taken before it is still at version 3. Run again, the step
 # changes nothing. The release before writes to the result as it always did, without the column.
-def test_migration_4_adds_check_problem_and_keeps_the_release_before_working(empty_db, tmp_path):
+def test_migration_4_adds_check_problem_and_keeps_the_release_before_working(
+    monkeypatch, empty_db, tmp_path,
+):
+    monkeypatch.setattr(database, 'SCHEMA_VERSION', 4)
     build_frozen_database(empty_db, 3)
     insert = (
         'INSERT INTO subscriptions (type, url, enabled, backfill_existing, last_checked)'
@@ -1280,7 +1283,7 @@ def test_migration_4_adds_check_problem_and_keeps_the_release_before_working(emp
             database.migrate_to_4(conn)
 
     assert schema_signature(empty_db) == schema_signature(frozen_file(tmp_path / 'v4.db', 4))
-    [backup] = copies(f'pre-v{CURRENT_VERSION}-from-v3')
+    [backup] = copies('pre-v4-from-v3')
     assert stored_version(backup) == 3
     connection = open_file(empty_db)
     try:
@@ -1295,6 +1298,44 @@ def test_migration_4_adds_check_problem_and_keeps_the_release_before_working(emp
         ('https://www.youtube.com/@example', '2026-12-02 10:00:00.000000', None),
         ('https://www.youtube.com/@other', '2026-12-02 10:00:00.000000', None),
     ]
+
+
+# A version 4 file with a subscription gains the two times of a requested check, empty, and ends with
+# exactly the frozen version 5 schema; its copy is still at version 4. Run again, the step changes
+# nothing. The release before writes to the result as it always did, without the columns.
+def test_migration_5_adds_the_request_and_keeps_the_release_before_working(
+    monkeypatch, empty_db, tmp_path,
+):
+    monkeypatch.setattr(database, 'SCHEMA_VERSION', 5)
+    build_frozen_database(empty_db, 4)
+    insert = (
+        'INSERT INTO subscriptions (type, url, enabled, backfill_existing, check_problem)'
+        " VALUES ('channel', ?, 1, 1, 'gone')"
+    )
+    connection = open_file(empty_db)
+    try:
+        connection.execute(insert, ('https://www.youtube.com/@example',))
+        connection.commit()
+    finally:
+        connection.close()
+
+    database.initialize_database()
+    with database._autocommit_connection() as conn:
+        with database._immediate_transaction(conn):
+            database.migrate_to_5(conn)
+
+    assert schema_signature(empty_db) == schema_signature(frozen_file(tmp_path / 'v5.db', 5))
+    [backup] = copies('pre-v5-from-v4')
+    assert stored_version(backup) == 4
+    connection = open_file(empty_db)
+    try:
+        connection.execute(insert, ('https://www.youtube.com/@other',))
+        connection.commit()
+        stored = connection.execute(
+            'SELECT check_problem, check_requested_at, check_finished_at FROM subscriptions').fetchall()
+    finally:
+        connection.close()
+    assert stored == [('gone', None, None)] * 2
 
 
 # What get_sqlite_column_default yielded for every ORM column before it learnt quotes, dates and
@@ -1327,6 +1368,8 @@ RELEASED_COLUMN_DEFAULTS = {
     ('subscriptions', 'last_checked'): '',
     ('subscriptions', 'created_at'): '',
     ('subscriptions', 'check_problem'): '',
+    ('subscriptions', 'check_requested_at'): '',
+    ('subscriptions', 'check_finished_at'): '',
     ('downloads', 'id'): ' DEFAULT 0',
     ('downloads', 'url'): ' DEFAULT NULL',
     ('downloads', 'request_type'): " DEFAULT 'video'",

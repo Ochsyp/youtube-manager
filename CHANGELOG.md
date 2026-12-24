@@ -7,6 +7,18 @@ describes.
 
 ## [Unreleased]
 
+The first start migrates the database to schema version 5, which adds two columns. It copies the
+database to `backups/` first, so the volume needs room for one more copy. Upgrade the web UI and the
+worker in one step, as `docker compose up -d` does. Going back to 1.4.0 needs no step: it logs a
+warning about the newer schema. A check asked for but not yet run then waits until the host goes
+forward again.
+
+### Added
+
+- A subscription's "…" menu has "Check now". The worker checks that one between two downloads, and
+  the page shows the result by itself, with the reason if it failed.
+  ([#96](https://github.com/Ochsyp/youtube-manager/pull/96))
+
 ## [1.4.0] - 2026-12-24
 
 The Subscriptions page says why a check failed. No setting changes. yt-dlp stays at 2026.12.12 and

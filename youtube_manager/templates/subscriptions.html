@@ -1,10 +1,8 @@
 {% extends "base.html" %}
 
 {# Subscriptions page (GET /subscriptions): the address field, then one row per subscription. Requires
-   `subscriptions` (app.SubscriptionRow) and `check_minutes`, how often the worker checks. Every
-   control posts and comes back here; nothing polls. #}
-
-{% import "partials/job_actions.html" as actions %}
+   app.subscriptions_context() for partials/subscriptions_section.html. Every control posts and comes
+   back here. #}
 
 {% block title %}Subscriptions{% endblock %}
 
@@ -39,81 +37,10 @@
     </div>
 </form>
 
-{% if subscriptions %}
-    {% set off = subscriptions | selectattr('state', 'equalto', 'off') | list | length %}
-    {% set on = subscriptions | length - off %}
-    <section class="group">
-        <div class="group-head">
-            <h2>{% if on %}{{ on }} checked every {{ check_minutes }} minutes{% if off %}, {{ off }} off{% endif %}{% else %}{{ off }} off{% endif %}</h2>
-        </div>
-        {# Only for a late check without a reason of its own: the reason says more than this. #}
-        {% if subscriptions | selectattr('state', 'equalto', 'overdue') | rejectattr('reason') | list %}
-            <p class="hint">A check waits for a running download. One just switched on waits for its next check.</p>
-        {% endif %}
-        <ul class="rows">
-            {% for row in subscriptions %}
-                {% set sub = row.sub %}
-                {% set known = sub.channel_id or sub.playlist_id %}
-                {# Asked for its older videos, or a first check that will bring them. #}
-                {% set asked = known and sub.backfill_existing and not sub.last_checked %}
-                <li class="{{ 'off' if row.state == 'off' }}">
-                    <div class="text">
-                        {# noreferrer as well as noopener: the target is a third-party page. #}
-                        <a href="{{ sub.url }}" target="_blank" rel="noopener noreferrer">{{ row.name }}</a>
-                        {% if row.address %}<p>{{ row.address }}</p>{% endif %}
-                        {% if row.state in ('overdue', 'failed') %}
-                            <p class="why">{% if row.state == 'failed' %}The last check failed
-                                {%- elif sub.last_checked %}No successful check since {{ actions.moment(sub.last_checked) }}
-                                {%- else %}No successful check yet, added {{ actions.moment(sub.created_at) }}{% endif %}
-                                {%- if row.reason %}. {{ row.reason }}{% endif %}</p>
-                        {% endif %}
-                        {# Each part stays in one piece, so a line on a phone breaks between them. #}
-                        <p>{% if sub.subscription_type == 'playlist' %}<span class="part">Playlist&nbsp;·&nbsp;</span>{% endif %}
-                            {%- if row.state == 'off' %}<span class="part">Off
-                                {%- if sub.last_checked %}. Last checked {{ actions.moment(sub.last_checked) }}
-                                {%- elif not known and not row.reason %}. Never checked{% endif %}&nbsp;·&nbsp;</span>
-                            {%- elif row.state == 'checked' %}<span class="part">Checked {{ actions.moment(sub.last_checked) }}&nbsp;·&nbsp;</span>
-                            {%- elif row.state == 'new' %}<span class="part">{{ 'No successful check yet' if row.reason else 'First check still to come' }}&nbsp;·&nbsp;</span>
-                            {%- endif -%}
-                            <span class="part">{% if asked and sub.enabled %}Older videos come with the next check
-                                {%- elif sub.backfill_existing %}Older videos too
-                                {%- else %}New videos only{% endif %}</span></p>
-                    </div>
-                    <div class="actions">
-                        <form action="/subscriptions/{{ sub.id }}/toggle-enabled" method="post">
-                            <button class="switch" role="switch" aria-checked="{{ 'true' if sub.enabled else 'false' }}" title="{{ 'Switch off' if sub.enabled else 'Switch on' }}" aria-label="Check {{ row.name }} for new videos"><i></i></button>
-                        </form>
-                        {% call actions.menu('subscription-%d-menu' | format(sub.id), 'More actions for ' ~ row.name) %}
-                            {# The only thing that queues videos noted but not downloaded: it clears the
-                               last check, and the next one reads the whole listing again and queues
-                               them in its order (worker.check_subscriptions). The route refuses it for
-                               one that is off or not looked up yet. #}
-                            {% if sub.enabled and known and not asked %}
-                                {% set question = 'Download every older video of “' ~ row.name ~ '” that is not downloaded yet? They are queued at the next check.' %}
-                                <form action="/subscriptions/{{ sub.id }}/backfill-now" method="post" onsubmit='return confirm({{ question | tojson }});'>
-                                    <button>Get older videos now</button>
-                                </form>
-                            {% endif %}
-                            {# Governs a first check alone, so it is offered only while one is to come. #}
-                            {% if not sub.last_checked %}
-                                <form action="/subscriptions/{{ sub.id }}/toggle-backfill" method="post">
-                                    <button>{{ 'Change to new videos only' if sub.backfill_existing else 'Change to older videos too' }}</button>
-                                </form>
-                            {% endif %}
-                            {% set question = 'Delete the subscription to “' ~ row.name ~ '”? What it downloaded stays.' %}
-                            <form action="/subscriptions/delete/{{ sub.id }}" method="post" onsubmit='return confirm({{ question | tojson }});'>
-                                <button class="danger">Delete subscription</button>
-                            </form>
-                        {% endcall %}
-                    </div>
-                </li>
-            {% endfor %}
-        </ul>
-    </section>
-{% else %}
-    <section class="group empty">
-        <h2>You have no subscriptions yet</h2>
-        <p>Paste the address of a channel or playlist above. Its new videos are then downloaded by themselves.</p>
-    </section>
-{% endif %}
+{# Replaced by followChecks() from /api/subscriptions/section while a requested check waits; tabindex
+   lets app.js put the keyboard here when the button it was on is gone. #}
+<p id="news" class="visually-hidden" role="status"></p>
+<div id="subscriptions-content" tabindex="-1">
+    {% include "partials/subscriptions_section.html" %}
+</div>
 {% endblock %}

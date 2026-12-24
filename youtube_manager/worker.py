@@ -37,6 +37,7 @@ from youtube_manager.database import (
     Subscription,
     backup_database,
     backup_taken_within,
+    check_is_asked,
     normalize_datetime,
     utcnow,
     wait_for_schema,
@@ -2155,18 +2156,40 @@ def clear_subscription_failures(subscription_id: int) -> None:
     _subscription_failures.pop(subscription_id, None)
 
 
-# Store why the last check of a subscription failed, a jobstate.check_problem word, or None after one
-# that worked. It commits on its own, so the caller holds no write transaction. One that was deleted
-# or switched off meanwhile keeps what it has; `url` tells a new one that got the freed id. A write
-# that fails only logs: the next check tries again.
-def store_check_problem(subscription_id: int, url: str, problem: Optional[str]) -> None:
+# Stamp that a check of a subscription ended, in the caller's transaction. `asked` is the row's
+# check_requested_at as the check began: a request that came in since then is not answered by it, so
+# the row stays as it is and the request waits on. One that worked also clears the request.
+def stamp_check_end(db, subscription_id: int, asked: Optional[datetime], worked: bool) -> None:
+    now = utcnow()
+    if asked is not None:
+        # Never before the request, even if the clock was set back meanwhile.
+        now = max(now, normalize_datetime(asked))
+    values = {Subscription.check_finished_at: now}
+    if worked:
+        values[Subscription.check_requested_at] = None
+    db.query(Subscription).filter(
+        Subscription.id == subscription_id,
+        Subscription.check_requested_at.is_not_distinct_from(asked),
+    ).update(values, synchronize_session=False)
+
+
+# Store why the check of a subscription failed, a jobstate.check_problem word, and that it ended
+# (stamp_check_end). It commits on its own, so the caller holds no write transaction. One that was
+# deleted or switched off meanwhile keeps what it has; `url` tells a new one that got the freed id.
+# With problem None, for a check whose result was dropped because the row changed, only the old word
+# goes. A write that fails only logs: the next check tries again.
+def store_check_problem(
+    subscription_id: int, url: str, problem: Optional[str], asked: Optional[datetime] = None,
+) -> None:
     try:
         with Session() as db:
-            db.query(Subscription).filter(
+            stored = db.query(Subscription).filter(
                 Subscription.id == subscription_id,
                 Subscription.url == url,
                 Subscription.enabled.is_(True),
             ).update({Subscription.check_problem: problem}, synchronize_session=False)
+            if stored and problem:
+                stamp_check_end(db, subscription_id, asked, worked=False)
             db.commit()
     except Exception as exc:
         warn(f'Subscription {subscription_id}: could not store the result of its check: {exc}')
@@ -2261,36 +2284,54 @@ def scan_subscription(
     return video_ids, None, subscription.url, None
 
 
+# The request each subscription's last check began with, in this worker run. The loop looks for
+# requests every second, so one whose answer could not be stored must not check YouTube each time;
+# the next regular check answers it.
+_requests_run: dict[int, datetime] = {}
+
+
 # Scan every enabled subscription for new videos. A successful scan stamps last_checked with its
 # rows, if the row is unchanged since read; a failure goes to record_subscription_failure() and, as
 # one word for the Subscriptions page, to store_check_problem().
 # No yt-dlp call runs in a write transaction.
-def check_subscriptions() -> None:
-    log('Checking subscriptions')
+# With `asked_only` it takes just the ones whose "Check now" on the page still waits, and is silent
+# when there is none. A regular check answers a request it comes across as well.
+def check_subscriptions(asked_only: bool = False) -> None:
+    if not asked_only:
+        log('Checking subscriptions')
 
     with Session() as db:
         # Ids only, each row read when its turn comes: the web app may change or delete one
         # meanwhile, and a rollback would expire rows loaded up front.
+        due = db.query(Subscription.id, Subscription.check_requested_at).filter(
+            Subscription.enabled.is_(True))
+        if asked_only:
+            due = due.filter(check_is_asked()).order_by(Subscription.check_requested_at)
         subscription_ids = [
             subscription_id
-            for (subscription_id,) in (
-                db.query(Subscription.id)
-                .filter(Subscription.enabled.is_(True))
-                .order_by(Subscription.id)
-            )
+            for subscription_id, asked in due.order_by(Subscription.id)
+            if not asked_only or _requests_run.get(subscription_id) != asked
         ]
 
         for subscription_id in subscription_ids:
             # Each subscription costs at least one yt-dlp call, so a long list keeps the main loop
             # -- and its heartbeat -- waiting for minutes at a time, and a stop waits for none.
             checkpoint()
-            url = None
+            url = asked = None
             try:
                 subscription = db.get(Subscription, subscription_id)
                 # Deleted or disabled since the run began.
                 if subscription is None or not subscription.enabled:
                     continue
                 url = subscription.url
+                asked = subscription.check_requested_at
+                if asked_only:
+                    # Switched off and on again since the run began.
+                    if asked is None:
+                        continue
+                    log(f'Subscription {subscription_id}: checking it now, as asked on the page')
+                if asked is not None:
+                    _requests_run[subscription_id] = asked
 
                 # Resolved every scan until it succeeds, and committed at once: a write lock held
                 # across the scan fails the web app's writes with 'database is locked'.
@@ -2298,7 +2339,7 @@ def check_subscriptions() -> None:
                     problem = resolve_subscription_target(db, subscription)
                     if problem:
                         db.rollback()
-                        store_check_problem(subscription_id, url, problem)
+                        store_check_problem(subscription_id, url, problem, asked)
                         continue
                     db.commit()
 
@@ -2343,7 +2384,7 @@ def check_subscriptions() -> None:
                     detail = f' (uploads playlist: {uploads_error})' if uploads_error else ''
                     record_subscription_failure(subscription.id, f'scan failed: {error}{detail}')
                     db.rollback()
-                    store_check_problem(subscription_id, url, check_problem(error))
+                    store_check_problem(subscription_id, url, check_problem(error), asked)
                     continue
                 clear_subscription_failures(subscription.id)
 
@@ -2381,12 +2422,15 @@ def check_subscriptions() -> None:
                 if not stamped:
                     db.rollback()
                     store_check_problem(subscription_id, url, None)
+                    # A request still waits, for a check whose result counts.
+                    _requests_run.pop(subscription_id, None)
                     # The captured id: the rollback expired the row, which may be gone.
                     log(
                         f'Subscription {subscription_id} changed during its check; '
                         'the next check repeats it'
                     )
                     continue
+                stamp_check_end(db, subscription_id, asked, worked=True)
                 # Each subscription commits as its own unit rather than one giant commit.
                 db.commit()
             except Exception as exc:
@@ -2395,7 +2439,7 @@ def check_subscriptions() -> None:
                 db.rollback()
                 log_error(f'Subscription {subscription_id} check failed', exc)
                 if url:
-                    store_check_problem(subscription_id, url, CHECK_PROBLEM_OTHER)
+                    store_check_problem(subscription_id, url, CHECK_PROBLEM_OTHER, asked)
 
 
 # =======================================================
@@ -3271,6 +3315,13 @@ def main_loop() -> None:
                 check_subscriptions()
             except Exception as exc:
                 log_error('Periodic subscription check failed', exc)
+
+        # After the regular check, which answers the requests it comes across.
+        checkpoint()
+        try:
+            check_subscriptions(asked_only=True)
+        except Exception as exc:
+            log_error('Subscription check asked for on the page failed', exc)
 
         # Both backfills share the subscription interval: they are the two network-bound repair
         # passes, and running them on the same clock keeps their YouTube requests in one burst.

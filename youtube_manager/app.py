@@ -9,6 +9,7 @@
 
 import json
 import logging
+import math
 import os
 import sqlite3
 from collections.abc import Mapping
@@ -16,7 +17,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import NamedTuple, Optional
 from datetime import datetime, timezone, timedelta
-from sqlalchemy import func, or_
+from sqlalchemy import func, not_, or_
 from sqlalchemy.exc import IntegrityError
 from urllib.parse import parse_qs, quote, unquote, urlparse, urlsplit
 
@@ -35,8 +36,11 @@ from youtube_manager.database import (
     Download,
     Session,
     Subscription,
+    check_is_asked,
+    check_waits,
     initialize_database,
     normalize_datetime,
+    utcnow,
 )
 
 # Job-state vocabulary and progress/speed aggregation, shared with the worker so
@@ -44,6 +48,7 @@ from youtube_manager.database import (
 from youtube_manager.jobstate import (
     ACTIVE_STATUSES,
     ACTIVE_STATUS_SET,
+    CHECK_PROBLEM_LIMITED,
     FAILED_OR_CANCELLED,
     HISTORY_STATUSES,
     LASTING_CHECK_PROBLEMS,
@@ -1201,9 +1206,9 @@ CHECK_OVERDUE_AFTER = timedelta(seconds=4 * SUBSCRIPTION_CHECK_INTERVAL_SECONDS)
 
 # How a subscription stands: 'off'; 'overdue'; 'failed', with a reason to show but no last check to
 # count from; 'checked'; 'asked', a known one whose older videos come with the next check; or 'new',
-# before its first check. A channel or playlist that is gone or private counts as overdue at once,
-# since waiting does not help. `last_checked` is its last successful check, and empty again once
-# someone asked for the older videos.
+# before its first check. A failed check counts as overdue at once when waiting does not help, for a
+# channel or playlist that is gone or private, or when someone asked for it. `last_checked` is its
+# last successful check, and empty again once someone asked for the older videos.
 def subscription_state(sub: Subscription, now: Optional[datetime] = None) -> str:
     now = now or datetime.now(timezone.utc)
     if not sub.enabled:
@@ -1214,34 +1219,53 @@ def subscription_state(sub: Subscription, now: Optional[datetime] = None) -> str
     since = sub.last_checked if sub.last_checked or known else sub.created_at
     if since and now - normalize_datetime(since) > CHECK_OVERDUE_AFTER:
         return 'overdue'
-    lasting = sub.check_problem in LASTING_CHECK_PROBLEMS
+    # Only a failed check leaves its request behind.
+    answers_request = sub.check_requested_at is not None and not check_waits(sub)
+    at_once = sub.check_problem in LASTING_CHECK_PROBLEMS or bool(
+        sub.check_problem and answers_request)
     if sub.last_checked:
-        return 'overdue' if lasting else 'checked'
+        return 'overdue' if at_once else 'checked'
     # Another reason waits its two hours for a new subscription too, counted from when it was added.
     added = normalize_datetime(sub.created_at)
     is_new = added is not None and now - added <= CHECK_OVERDUE_AFTER
-    if lasting or (known and sub.check_problem and not is_new):
+    if at_once or (known and sub.check_problem and not is_new):
         return 'failed'
     return 'asked' if known and sub.backfill_existing else 'new'
 
 
 # A subscription as the page shows it. `address` is set when another one has the same name, such as
 # a second tab of the same channel. `reason` is why the last check failed, None when nothing says so.
+# `asked` is a "Check now" still to be answered: 'soon', 'after' the running download, or 'late' when
+# neither held for CHECK_LATE_AFTER.
 class SubscriptionRow(NamedTuple):
     sub: Subscription
     name: str
     address: Optional[str]
     state: str
     reason: Optional[str]
+    asked: Optional[str]
+
+
+# How long a requested check may wait without a running download before the page stops saying that it
+# starts in a moment: the worker may be filing, or not run at all.
+CHECK_LATE_AFTER = timedelta(minutes=2)
 
 
 # The rows for `subs`: each by the name of its playlist or channel, or by its address until the worker
-# has looked that up.
-def subscription_rows(subs: list[Subscription]) -> list[SubscriptionRow]:
+# has looked that up. `downloading` says whether a video downloads right now.
+def subscription_rows(subs: list[Subscription], downloading: bool = False) -> list[SubscriptionRow]:
     def name(sub: Subscription) -> Optional[str]:
         if sub.subscription_type == 'playlist':
             return sub.playlist.title if sub.playlist else None
         return sub.channel.name if sub.channel else None
+
+    def asked(sub: Subscription) -> Optional[str]:
+        if not sub.enabled or not check_waits(sub):
+            return None
+        if downloading:
+            return 'after'
+        waited = utcnow() - normalize_datetime(sub.check_requested_at)
+        return 'late' if waited > CHECK_LATE_AFTER else 'soon'
 
     addresses = [sub.url.removeprefix('https://www.') for sub in subs]
     names = [name(sub) or address for sub, address in zip(subs, addresses)]
@@ -1249,15 +1273,15 @@ def subscription_rows(subs: list[Subscription]) -> list[SubscriptionRow]:
         SubscriptionRow(
             sub, shown, address if names.count(shown) > 1 else None, subscription_state(sub),
             check_problem_words(sub.check_problem, sub.subscription_type) if sub.check_problem else None,
+            asked(sub),
         )
         for sub, shown, address in zip(subs, names, addresses)
     ]
 
 
-# GET /subscriptions: every subscription, newest first, with the channel or playlist the worker
-# resolved it to.
-@app.get('/subscriptions')
-def subscriptions(request: Request):
+# What the Subscriptions page and its polled fragment show: every subscription, newest first, with the
+# channel or playlist the worker resolved it to.
+def subscriptions_context() -> dict:
     with Session() as db:
         subs = (
             db.query(Subscription)
@@ -1265,14 +1289,29 @@ def subscriptions(request: Request):
             .order_by(Subscription.created_at.desc())
             .all()
         )
+        downloading = db.query(Download.id).filter(Download.status == 'downloading').first() is not None
 
-    return render_template(request, 'subscriptions.html', {
-        'subscriptions': subscription_rows(subs),
+    return {
+        'subscriptions': subscription_rows(subs, downloading),
         'check_minutes': SUBSCRIPTION_CHECK_INTERVAL_SECONDS // 60,
-    })
+    }
+
+
+# GET /subscriptions: the address field and the list.
+@app.get('/subscriptions')
+def subscriptions(request: Request):
+    return render_template(request, 'subscriptions.html', subscriptions_context())
+
+
+# GET /api/subscriptions/section: the list alone, which app.js asks for while a requested check waits.
+@app.get('/api/subscriptions/section')
+def api_subscriptions_section(request: Request):
+    return templates.TemplateResponse(
+        request, 'partials/subscriptions_section.html', subscriptions_context())
 
 
 SUBSCRIBED_ALREADY_MESSAGE = 'You already have this subscription.'
+SWITCH_ON_FIRST_MESSAGE = 'Switch the subscription on first. One that is off is never checked.'
 CHECKS_RUN_MESSAGE = (
     f'Checks run every {SUBSCRIPTION_CHECK_INTERVAL_SECONDS // 60} minutes, between downloads.'
 )
@@ -1360,6 +1399,8 @@ def toggle_subscription_enabled(subscription_id: int):
         # A reason from before it was off may no longer hold; its next check finds out.
         if sub.enabled:
             sub.check_problem = None
+        # One that is off is never checked, so a request for a check goes too.
+        sub.check_requested_at = None
         # The page may show a long-past last check in red, so the message says that the next is due.
         message = (
             f'Switched on. Its next check is still to come. {CHECKS_RUN_MESSAGE}'
@@ -1367,6 +1408,55 @@ def toggle_subscription_enabled(subscription_id: int):
         )
         db.commit()
     return redirect_with_flash('/subscriptions', message)
+
+
+# How soon after a check the same subscription can be checked again by hand, and how soon when YouTube
+# limited requests at that check: asking again at once would only prolong the limit.
+CHECK_AGAIN_AFTER = timedelta(minutes=5)
+CHECK_AGAIN_AFTER_LIMIT = timedelta(minutes=30)
+
+
+# Why `sub` cannot be checked again yet, or None when it can. A last check in the future, after the
+# clock was set back, holds nothing up.
+def check_again_refusal(sub: Subscription) -> Optional[str]:
+    if sub.check_finished_at is None:
+        return None
+    limited = sub.check_problem == CHECK_PROBLEM_LIMITED
+    since = utcnow() - normalize_datetime(sub.check_finished_at)
+    left = (CHECK_AGAIN_AFTER_LIMIT if limited else CHECK_AGAIN_AFTER) - since
+    if since < timedelta(0) or left <= timedelta(0):
+        return None
+    minutes = math.ceil(left.total_seconds() / 60)
+    why = 'YouTube limited requests at its last check.' if limited else 'It was checked just now.'
+    return f"{why} It can be checked again in {minutes} minute{'' if minutes == 1 else 's'}."
+
+
+# "Check now": asks the worker, a process of its own, for a check by storing the time of the request.
+# It looks for one between two jobs (worker.check_subscriptions). A second request while one waits
+# changes nothing.
+@app.post('/subscriptions/{subscription_id}/check-now')
+def check_subscription_now(subscription_id: int):
+    with Session() as db:
+        sub = db.get(Subscription, subscription_id)
+        if not sub:
+            return redirect_refused('/subscriptions', 'Subscription not found.')
+        if not sub.enabled:
+            return redirect_refused('/subscriptions', SWITCH_ON_FIRST_MESSAGE)
+        if not check_waits(sub):
+            refusal = check_again_refusal(sub)
+            if refusal:
+                return redirect_refused('/subscriptions', refusal)
+            # Later than the last check even if the clock was set back since, or it would not wait.
+            now = utcnow()
+            if sub.check_finished_at is not None:
+                now = max(now, normalize_datetime(sub.check_finished_at) + timedelta(microseconds=1))
+            # Conditional, so of two clicks at once the first one's time stays.
+            db.query(Subscription).filter(
+                Subscription.id == sub.id, Subscription.enabled.is_(True), not_(check_is_asked()),
+            ).update({Subscription.check_requested_at: now}, synchronize_session=False)
+            db.commit()
+    return redirect_with_flash(
+        '/subscriptions', 'Check asked for. This page shows the result when it is done.')
 
 
 # "Older videos too" or "New videos only" governs a subscription's first scan alone (see
@@ -1396,10 +1486,7 @@ def backfill_subscription_now(subscription_id: int):
             return redirect_refused('/subscriptions', 'Subscription not found.')
 
         if not sub.enabled:
-            return redirect_refused(
-                '/subscriptions',
-                'Switch the subscription on first. One that is off is never checked.',
-            )
+            return redirect_refused('/subscriptions', SWITCH_ON_FIRST_MESSAGE)
 
         # Both stay empty until the worker's periodic check resolves them (see
         # worker.resolve_subscription_target), which a new subscription may not have
