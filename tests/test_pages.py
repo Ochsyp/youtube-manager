@@ -64,7 +64,7 @@ def actions(page: str) -> set[str]:
 # =======================================================
 
 GONE = 'YouTube does not find this channel. It was deleted, or its address has changed.'
-LIMITED = 'YouTube limits requests right now. This often passes by itself.'
+LIMITED = 'YouTube limits this connection for now. The next check comes by itself.'
 WAITS = 'A check waits for a running download.'
 
 

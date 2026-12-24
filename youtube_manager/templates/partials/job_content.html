@@ -22,13 +22,14 @@
     <section class="verdict" aria-label="How it stands" data-job="{{ job.id }}" data-group="{{ groups.get(status, 'waiting') }}" data-name="{{ actions.job_name(job) }}">
         {% if status == 'failed' %}
             <h2 class="why">{{ stopped_reason(job) }}</h2>
-            <p>{{ actions.next_try_words(again) }}</p>
+            <p>{{ actions.next_try_words(job, again) }}</p>
         {% elif status == 'cancelled' %}
             <h2>Cancelled {{ actions.moment(job.updated_at) }}</h2>
             {% if videos %}<p>{{ format_children_summary(job) }}</p>{% endif %}
         {% elif status == 'completed' %}
             <h2>Finished {{ actions.moment(job.completed_at or job.updated_at) }}</h2>
             {% if videos %}<p>{{ format_children_summary(job) }}</p>{% endif %}
+            {{ actions.refresh_failed(job) }}
         {% elif status == 'deleted' %}
             <h2>Removed</h2>
             <p>It is on no list any more. Refresh details downloads it again.</p>
@@ -67,10 +68,8 @@
     <div><dt>Added</dt><dd>{{ actions.moment(job.created_at) }}</dd></div>
     {# Where the organizer filed the video, once it is in the library. #}
     {% if job.filename %}<div><dt>File</dt><dd>{{ job.filename }}</dd></div>{% endif %}
-    {# A stored error outlives the retry that cleared it, so it shows on a stopped download only. #}
-    {% if job.error and status in FAILED_OR_CANCELLED %}
-        <div><dt>Original message</dt><dd class="original">{{ job.error }}</dd></div>
-    {% endif %}
+    {% set original = original_message(job) %}
+    {% if original %}<div><dt>Original message</dt><dd class="original">{{ original }}</dd></div>{% endif %}
     <div><dt>Number in the logs</dt><dd>{{ job.id }}</dd></div>
 </dl>
 
@@ -78,6 +77,8 @@
     <section class="group">
         <div class="group-head"><h2>Videos <span class="count">{{ videos | length }}</span></h2></div>
         {% set numbers = [1] + (videos | map(attribute='playlist_index') | select | list) %}
+        {# The reason stands once above the list when it is the same for all. #}
+        {% set refresh_why = refresh_problem(job).why if refresh_problem(job) else none %}
         <ul class="rows" style="--digits: {{ numbers | max | string | length }}">
             {% for video in videos %}
                 {% set state = compute_effective_status(video) %}
@@ -88,15 +89,18 @@
                         <a id="job-{{ video.id }}-open" href="/job/{{ video.id }}">{{ actions.job_name(video) }}</a>
                         {% if state == 'failed' %}
                             <p class="why">{{ stopped_reason(video) }}</p>
-                            <p>{{ actions.next_try_words(next_try(video, parent=job)) }}</p>
+                            <p>{{ actions.next_try_words(video, next_try(video, parent=job)) }}</p>
                         {% else %}
-                            <p>{% if state == 'completed' %}Finished
+                            {% set problem = refresh_problem(video) %}
+                            {% set same = problem and problem.why == refresh_why %}
+                            <p>{% if state == 'completed' %}Finished{% if same %}, details not refreshed{% endif %}
                                 {%- elif state == 'cancelled' %}Cancelled
                                 {%- elif state == 'deleted' %}Removed
                                 {%- elif state == 'skipped' %}Skipped
                                 {%- elif state == 'downloading' %}Downloading{% if percent is not none %}, {{ percent | int }}%{% endif %}
                                 {%- else %}{{ actions.waiting_words(state) }}{% endif %}
                                 {%- if video.auto_retry_attempts and is_in_progress(video) %}, automatic try {{ video.auto_retry_attempts }} of {{ MAX_AUTO_RETRIES }}{% endif %}</p>
+                            {% if not same %}{{ actions.refresh_failed(video) }}{% endif %}
                         {% endif %}
                     </div>
                     {# Just this one video, without redoing the whole playlist or channel. #}

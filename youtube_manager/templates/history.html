@@ -51,8 +51,9 @@
                         {% if what %}<p>{{ what }}</p>{% endif %}
                         {% if status == 'failed' %}
                             <p class="why">{{ stopped_reason(job) }}</p>
-                            {% if again %}<p>{{ actions.next_try_words(again) }}</p>{% endif %}
+                            {% if again or stopped_by_limit(job) %}<p>{{ actions.next_try_words(job, again) }}</p>{% endif %}
                         {% endif %}
+                        {{ actions.refresh_failed(job) }}
                     </div>
                     {# When it finished, or for one that did not, when it last changed. The word is
                        shown where the time stands under the text, on a phone. #}

@@ -266,12 +266,32 @@ def is_deletable(job) -> bool:
     return compute_effective_status(job) in FAILED_OR_CANCELLED
 
 
+# Whether every video among `children` is there, apart from those deleted or skipped: nothing was
+# left for a cancel to stop, as when a refresh of a finished playlist is cancelled.
+def all_videos_finished(children) -> bool:
+    statuses = {child.status for child in children} - {'deleted', SKIPPED_STATUS}
+    return statuses == {'completed'}
+
+
+# When the last video of a playlist or channel that settles as `resolved` finished, so that a refresh
+# which changed no video leaves the time as it was. None for one that did not finish, and for one
+# asked for only after its videos were there: it finishes now.
+def last_video_finished(parent, resolved: str) -> Optional[datetime]:
+    ends = [child.completed_at for child in child_jobs(parent) if child.status == 'completed']
+    if resolved != 'completed' or not ends or not all(ends):
+        return None
+    last = max(normalize_datetime(end) for end in ends)
+    asked = normalize_datetime(parent.created_at)
+    return last if asked is None or last >= asked else None
+
+
 # Settle a parent's stored status by resolve_parent_status()'s rule, as compute_effective_status()
 # shows it; both processes use this.
 # A stored 'cancelled' or 'deleted' stands, a pending cancel on a parent in flight settles it as
-# 'cancelled' once nothing runs, and one left in flight with only skipped children fails. Mutates
-# the row in the caller's session and never commits. True once settled into a terminal state with
-# nothing in flight; False otherwise, and for a parent with no children yet.
+# 'cancelled' once nothing runs unless all its videos are finished, and one left in flight with
+# only skipped children fails. Mutates the row in the caller's session and never commits. True once
+# settled into a terminal state with nothing in flight; False otherwise, and for a parent with no
+# children yet.
 def settle_parent(parent) -> bool:
     children = child_jobs(parent)
     if not children:
@@ -285,7 +305,10 @@ def settle_parent(parent) -> bool:
         if in_flight:
             return False
         resolved = parent.status
-    elif parent.cancel_requested and parent.status in ACTIVE_STATUS_SET and not in_flight:
+    elif (
+        parent.cancel_requested and parent.status in ACTIVE_STATUS_SET and not in_flight
+        and not all_videos_finished(children)
+    ):
         # Only on a parent in flight: on a settled one the flag is stale, and
         # compute_effective_status() ignores it there too.
         resolved = 'cancelled'
@@ -315,7 +338,8 @@ def settle_parent(parent) -> bool:
 
     # Record when the parent settled, and clear it again if a redownload reopened the job.
     if resolved in TERMINAL_STATUS_SET:
-        parent.completed_at = parent.completed_at or utcnow()
+        if parent.completed_at is None:
+            parent.completed_at = last_video_finished(parent, resolved) or utcnow()
         # A settled parent has nothing left to cancel, and a stale flag would make
         # compute_effective_status() report 'cancel requested' over the real outcome forever.
         parent.cancel_requested = False
@@ -438,6 +462,13 @@ UNSUPPORTED_URL_ERROR = re.compile(r'^ERROR: (?:\[[^\]]*\] )?Unsupported URL\b',
 # What the worker puts before the error of a video it has given up on (worker.retry_failed_jobs).
 GAVE_UP_PREFIX = re.compile(r'^Gave up after \d+ automatic retries: ')
 
+# What the worker puts before the error of a refresh that failed on a job that stays finished, with
+# the time. Only such an error shows on a finished job: others are left from before it finished.
+REFRESH_FAILED_PREFIX = re.compile(r'^Refresh failed (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)Z: ')
+
+# The worker's error for a refresh that could not reach the recorded file. The lookup itself worked.
+LIBRARY_OUT_OF_REACH_ERROR = 'Library unavailable: the recorded file is out of reach'
+
 # The common errors by what yt-dlp or the worker writes, each with a name for its cause. The first
 # match wins, so a narrower case stands before the wider one that would also match it: YouTube
 # reports a rate limit, a removal and a country block all as "Video unavailable". The causes that
@@ -469,13 +500,18 @@ ERROR_CAUSES = tuple((cause, re.compile(pattern, re.I)) for cause, pattern in (
 
 NO_CONNECTION_WORDS = 'The worker had no connection to YouTube.'
 
+# The causes that mean YouTube refuses this connection for a while, whatever video is asked for: its
+# check for bots and its rate limit. Asking again soon only prolongs either.
+LIMIT_CAUSES = frozenset({'limited', 'robot'})
+LIMITED_WORDS = 'YouTube limits this connection for now.'
+
 # What a failed download says for each cause. One without words here shows its own error line.
 FAILURE_REASONS = {
-    'limited': 'YouTube limits how much can be downloaded right now.',
+    'limited': LIMITED_WORDS,
     'refused': 'YouTube refused the download (error 403).',
     'offline': NO_CONNECTION_WORDS,
     'private': 'This video is private.',
-    'robot': 'YouTube wants proof that no robot is asking. This often passes by itself.',
+    'robot': LIMITED_WORDS,
     'age': 'YouTube shows this video only after signing in.',
     'members': "This video is for the channel's members only.",
     'country': 'This video is blocked in your country.',
@@ -507,7 +543,7 @@ LASTING_CHECK_PROBLEMS = frozenset({'gone', 'private'})
 CHECK_PROBLEM_WORDS = {
     'gone': 'YouTube does not find this playlist. It was deleted or made private.',
     'private': 'This playlist is private.',
-    CHECK_PROBLEM_LIMITED: 'YouTube limits requests right now. This often passes by itself.',
+    CHECK_PROBLEM_LIMITED: f'{LIMITED_WORDS} The next check comes by itself.',
     'offline': NO_CONNECTION_WORDS,
     CHECK_PROBLEM_OTHER: "The worker's log says why.",
 }
@@ -553,7 +589,7 @@ def ordered_videos(job) -> list:
 # The lines of `error` that tell why: only its ERROR lines when it has any, since a lookup's
 # warnings stand before them.
 def reason_lines(error: Optional[str]) -> list[str]:
-    text = GAVE_UP_PREFIX.sub('', (error or '').strip())
+    text = GAVE_UP_PREFIX.sub('', REFRESH_FAILED_PREFIX.sub('', (error or '').strip()))
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     return [line for line in lines if line.startswith('ERROR:')] or lines
 
@@ -578,6 +614,12 @@ def failure_reason(error: Optional[str]) -> str:
     if len(reason) > REASON_MAX_LENGTH:
         reason = reason[:REASON_MAX_LENGTH - 1].rstrip() + '…'
     return reason
+
+
+# Whether `error` says that YouTube limits this connection, as failure_reason() would tell it.
+def is_limited(error: Optional[str]) -> bool:
+    causes = error_causes(reason_lines(error))
+    return bool(causes) and causes[0] in LIMIT_CAUSES
 
 
 # The word Subscription.check_problem stores for the `error` of a failed check.
@@ -612,6 +654,71 @@ def stopped_reason(job) -> str:
     return f'{text}. {reasons.pop()}'
 
 
+# Whether a failed job stopped only because YouTube limits this connection, so that a try by hand a
+# few hours later is worth it. Of a playlist or channel, every failed video did.
+def stopped_by_limit(job) -> bool:
+    failed = [child for child in child_jobs(job) if child.status == 'failed'] or [job]
+    return all(row.status == 'failed' and is_limited(row.error) for row in failed)
+
+
+# `error` as stored on a finished job whose refresh failed at `moment`.
+def refresh_failed_error(error: Optional[str], moment: datetime) -> str:
+    stamp = normalize_datetime(moment).strftime('%Y-%m-%dT%H:%M:%S')
+    return f'Refresh failed {stamp}Z: {REFRESH_FAILED_PREFIX.sub("", error or "")}'
+
+
+# When the last refresh of this finished row failed, or None when none did.
+def refresh_failed_at(job) -> Optional[datetime]:
+    marked = REFRESH_FAILED_PREFIX.match(job.error or '')
+    if job.status != 'completed' or not marked:
+        return None
+    return normalize_datetime(datetime.fromisoformat(marked.group(1)))
+
+
+# What a page says on a finished job whose last refresh failed: what could not be refreshed, when,
+# and why in plain words.
+class RefreshProblem(NamedTuple):
+    what: str
+    at: datetime
+    why: str
+
+
+# The refresh problem of a finished job, or None. A playlist or channel whose own lookup worked tells
+# of its videos instead, with the latest time.
+def refresh_problem(job) -> Optional[RefreshProblem]:
+    if compute_effective_status(job) != 'completed':
+        return None
+
+    def why(errors) -> str:
+        reasons = {failure_reason(error) for error in errors}
+        if len(reasons) > 1:
+            return 'The reasons differ.'
+        # No automatic try follows a failed refresh, so the page says when a click is worth it.
+        wait = ' Try again in a few hours.' if reasons == {LIMITED_WORDS} else ''
+        return reasons.pop() + wait
+
+    at = refresh_failed_at(job)
+    if at:
+        return RefreshProblem('The details', at, why([job.error]))
+    videos = [child for child in child_jobs(job) if child.status != SKIPPED_STATUS]
+    marked = [video for video in videos if refresh_failed_at(video)]
+    if not marked:
+        return None
+    count = 'all' if len(marked) == len(videos) else f'{len(marked)} of'
+    return RefreshProblem(
+        f'The details of {count} {len(videos)} videos' if len(videos) > 1 else 'The details',
+        max(refresh_failed_at(video) for video in marked), why([video.error for video in marked]))
+
+
+# The stored error as the job's own page shows it beside the plain words, or None. An error outlives
+# the retry that cleared it, so only that of a stopped job or of a failed refresh counts.
+def original_message(job) -> Optional[str]:
+    status = compute_effective_status(job)
+    if status in FAILED_OR_CANCELLED or (status == 'completed' and refresh_failed_at(job)):
+        return REFRESH_FAILED_PREFIX.sub('', job.error or '') or None
+    return None
+
+
 # The worker's next automatic retry: the earliest time (None: at its next pass, which waits for a
 # running download to end) and which of the MAX_AUTO_RETRIES it is (None when more than one video waits).
 class NextTry(NamedTuple):
@@ -639,8 +746,9 @@ def next_try(job, now: Optional[datetime] = None, parent=None) -> Optional[NextT
 
     if job.status != 'failed' or UNSUPPORTED_URL_ERROR.search(job.error or ''):
         return None
-    # A playlist or channel that found no videos has no count: each pass tries it again.
-    if is_parent_request(job):
+    # A playlist or channel that found no videos has no count: each pass tries it again. Only one
+    # that YouTube limited is counted and waits, as a video does.
+    if is_parent_request(job) and not is_limited(job.error):
         return NextTry(None, None)
     attempts = job.auto_retry_attempts or 0
     if attempts >= MAX_AUTO_RETRIES:

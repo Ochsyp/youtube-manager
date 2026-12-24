@@ -19,6 +19,23 @@ forward again.
   the page shows the result by itself, with the reason if it failed.
   ([#96](https://github.com/Ochsyp/youtube-manager/pull/96))
 
+### Changed
+
+- When YouTube limits the connection, all pages say so in the same words. A failed download, or a
+  new playlist, then waits 1 hour before its first automatic retry and up to 6 between the next.
+  ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
+- The README says what the bgutil provider does not do: it does not guarantee that YouTube's bot
+  check stays away. Its reason for the provider no longer claims that every download needs one.
+  ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
+
+### Fixed
+
+- A finished video stays finished when refreshing its details fails or is cancelled, and the page
+  says why it failed. Videos that failed this way before come right by themselves.
+  ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
+- A playlist or channel that could not be looked up shows YouTube's own reason.
+  ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
+
 ## [1.4.0] - 2026-12-24
 
 The Subscriptions page says why a check failed. No setting changes. yt-dlp stays at 2026.12.12 and

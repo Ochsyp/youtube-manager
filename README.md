@@ -34,7 +34,10 @@ The worker's `Components:` line in its log names the release of the image's bgut
 the provider on that release:
 
 - The plugin refuses a provider of another major release, and warns about any other difference.
-- Without PO tokens, YouTube withholds the DASH formats, and yt-dlp falls back to low-bitrate HLS.
+- yt-dlp asks YouTube as one of several clients, and a release can change which. YouTube gives some
+  of them the full format list only with a PO token; without one, those get low-bitrate HLS.
+- The provider does not guarantee that YouTube's bot check ("Sign in to confirm you're not a bot")
+  stays away. That check often passes by itself after a few hours.
 
 ## Install
 
@@ -153,7 +156,8 @@ warning in step 1 applies. To try an update on a copy of the database first, see
 
 | What you see | Why | Where to look |
 |---|---|---|
-| Low-quality downloads | no bgutil provider of the plugin's release is reachable | [The bgutil provider](#the-bgutil-provider) |
+| Low-quality downloads | yt-dlp uses a client that needs a PO token, and no bgutil provider of the plugin's release is reachable | [The bgutil provider](#the-bgutil-provider) |
+| "YouTube limits this connection for now" | YouTube's bot check or rate limit, for every video asked for from your address; waiting helps | [The bgutil provider](#the-bgutil-provider), [Retries](docs/deployment.md#retries-and-stops) |
 | Every request gets 400 | the `Host` is not in `YTM_ALLOWED_HOSTS`, or a client reaches the published port directly, under another address than `localhost` or `127.0.0.1` | [Host pinning](SECURITY.md#known-exposure) |
 | Every POST gets 403 | the proxy drops the port from `Host` | [Reverse proxy](docs/deployment.md#reverse-proxy) |
 | Nothing is filed | the `LIBRARY_SENTINEL` file is missing, or the library is not writable for `PUID` | [The library sentinel](docs/deployment.md#the-library-sentinel) |

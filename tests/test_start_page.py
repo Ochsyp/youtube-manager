@@ -29,6 +29,7 @@ from youtube_manager.jobstate import (
 VIDEO_ID = 'dQw4w9WgXcQ'
 FORBIDDEN = 'ERROR: unable to download video data: HTTP Error 403: Forbidden'
 REFUSED = 'YouTube refused the download (error 403).'
+LIMITED = 'YouTube limits this connection for now.'
 PRIVATE = 'ERROR: [youtube] aaaaaaaaaaa: Private video. Sign in if you have been granted access'
 
 
@@ -96,14 +97,14 @@ def test_running_video_and_its_position():
      'your country', 'This video is blocked in your country.'),
     ('ERROR: [youtube] a: Video unavailable', 'YouTube says this video is unavailable.'),
     ('ERROR: [youtube] a: Sign in to confirm you’re not a bot. Use --cookies',
-     'YouTube wants proof that no robot is asking. This often passes by itself.'),
+     LIMITED),
     ('ERROR: [youtube] a: Sign in to confirm your age. This video may be inappropriate',
      'YouTube shows this video only after signing in.'),
     ("ERROR: [youtube] a: Video unavailable. This content isn't available, try again later. The "
      'current session has been rate-limited by YouTube for up to an hour',
-     'YouTube limits how much can be downloaded right now.'),
+     LIMITED),
     ('ERROR: unable to download webpage: HTTP Error 429: Too Many Requests',
-     'YouTube limits how much can be downloaded right now.'),
+     LIMITED),
     ('ERROR: Unsupported URL: https://www.youtube.com/feed/library',
      'This address is no video, playlist or channel.'),
     ('ERROR: unable to write data: [Errno 28] No space left on device', 'The disk is full.'),
