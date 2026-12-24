@@ -539,9 +539,12 @@ class NextTry(NamedTuple):
     number: Optional[int]
 
 
-# When worker.retry_failed_jobs tries this top-level job again by itself, or None when it does not.
-def next_try(job, now: Optional[datetime] = None) -> Optional[NextTry]:
+# When worker.retry_failed_jobs tries `job` again by itself, or None when it does not. A single video
+# of a playlist or channel is asked about with its `parent`: the worker leaves all of a cancelled one.
+def next_try(job, now: Optional[datetime] = None, parent=None) -> Optional[NextTry]:
     now = now or utcnow()
+    if parent is not None and (parent.cancel_requested or parent.status == 'cancelled'):
+        return None
     if job.cancel_requested or job.status == 'cancelled':
         return None
 

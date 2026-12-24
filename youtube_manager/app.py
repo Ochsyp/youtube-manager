@@ -1344,7 +1344,11 @@ def toggle_subscription_enabled(subscription_id: int):
         if not sub:
             return redirect_refused('/subscriptions', 'Subscription not found.')
         sub.enabled = not sub.enabled
-        message = f"Switched {'on' if sub.enabled else 'off'}."
+        # The page may show a long-past last check in red, so the message says that the next is due.
+        message = (
+            f'Switched on. Its next check is still to come. {CHECKS_RUN_MESSAGE}'
+            if sub.enabled else 'Switched off.'
+        )
         db.commit()
     return redirect_with_flash('/subscriptions', message)
 

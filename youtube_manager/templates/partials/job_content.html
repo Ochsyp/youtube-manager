@@ -18,7 +18,7 @@
 {% if running_video(job) %}
     {{ actions.running_panel(job, own_page=true) }}
 {% else %}
-    {% set again = next_try(job) if status == 'failed' else none %}
+    {% set again = next_try(job, parent=job.parent) if status == 'failed' else none %}
     <section class="verdict" aria-label="How it stands" data-job="{{ job.id }}" data-group="{{ groups.get(status, 'waiting') }}" data-name="{{ actions.job_name(job) }}">
         {% if status == 'failed' %}
             <h2 class="why">{{ stopped_reason(job) }}</h2>
@@ -88,7 +88,7 @@
                         <a id="job-{{ video.id }}-open" href="/job/{{ video.id }}">{{ actions.job_name(video) }}</a>
                         {% if state == 'failed' %}
                             <p class="why">{{ stopped_reason(video) }}</p>
-                            <p>{{ actions.next_try_words(next_try(video)) }}</p>
+                            <p>{{ actions.next_try_words(next_try(video, parent=job)) }}</p>
                         {% else %}
                             <p>{% if state == 'completed' %}Finished
                                 {%- elif state == 'cancelled' %}Cancelled

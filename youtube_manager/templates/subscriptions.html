@@ -47,7 +47,7 @@
             <h2>{% if on %}{{ on }} checked every {{ check_minutes }} minutes{% if off %}, {{ off }} off{% endif %}{% else %}{{ off }} off{% endif %}</h2>
         </div>
         {% if subscriptions | selectattr('state', 'equalto', 'overdue') | list %}
-            <p class="hint">A check waits for a running download. If one keeps failing, the worker's log says why.</p>
+            <p class="hint">A check waits for a running download. One just switched on waits for its next check. If a check keeps failing, the worker's log says why.</p>
         {% endif %}
         <ul class="rows">
             {% for row in subscriptions %}
@@ -63,7 +63,9 @@
                         {% endif %}
                         {# Each part stays in one piece, so a line on a phone breaks between them. #}
                         <p>{% if sub.subscription_type == 'playlist' %}<span class="part">Playlist&nbsp;·&nbsp;</span>{% endif %}
-                            {%- if row.state == 'off' %}<span class="part">Off. {% if sub.last_checked %}Last checked {{ actions.moment(sub.last_checked) }}{% else %}Never checked{% endif %}&nbsp;·&nbsp;</span>
+                            {%- if row.state == 'off' %}<span class="part">Off
+                                {%- if sub.last_checked %}. Last checked {{ actions.moment(sub.last_checked) }}
+                                {%- elif not (sub.channel_id or sub.playlist_id) %}. Never checked{% endif %}&nbsp;·&nbsp;</span>
                             {%- elif row.state == 'checked' %}<span class="part">Checked {{ actions.moment(sub.last_checked) }}&nbsp;·&nbsp;</span>
                             {%- elif row.state == 'new' %}<span class="part">First check still to come&nbsp;·&nbsp;</span>
                             {%- endif -%}

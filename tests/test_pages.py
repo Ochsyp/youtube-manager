@@ -74,6 +74,8 @@ def actions(page: str) -> set[str]:
     (None, {'created_at': timedelta(hours=3)}, 'No successful check yet, added ', True),
     ('Known', {'last_checked': timedelta(days=9), 'enabled': False}, 'Off. Last checked ', False),
     (None, {'created_at': timedelta(days=9), 'enabled': False}, 'Off. Never checked', False),
+    # Checked before: asking for the older videos emptied the time of its last check.
+    ('Known', {'enabled': False}, 'Off · Older videos too', False),
 ])
 def test_subscription_states(client, db, name, fields, text, problem):
     now = utcnow()
@@ -85,6 +87,17 @@ def test_subscription_states(client, db, name, fields, text, problem):
     assert ('class="why"' in page) == problem
     # Where to look is said once, and only when something needs a look.
     assert ("the worker's log says why" in visible(page)) == problem
+
+
+# One that was off for long has no recent check to show when it is switched on. The page says that its
+# next one is still to come, beside the time of the last.
+def test_switched_on_after_long_says_the_check_is_to_come(client, db):
+    sub_id = subscribe(db, 'Known', last_checked=utcnow() - timedelta(days=21), enabled=False)
+
+    page = visible(client.post(f'/subscriptions/{sub_id}/toggle-enabled').text)
+
+    assert 'Switched on. Its next check is still to come. Checks run every 30 minutes' in page
+    assert 'One just switched on waits for its next check.' in page
 
 
 # The heading counts what is checked and what is off, with the worker's own interval.
@@ -300,6 +313,18 @@ def test_playlist_page_lists_its_videos(client, make_job):
     assert f'/job/{first.id}/redownload' not in offered and f'/job/{third.id}/redownload' not in offered
     # Each video leads back to its playlist.
     assert f'href="/job/{parent.id}">' in client.get(f'/job/{first.id}').text
+
+
+# The worker leaves a cancelled playlist alone (worker.retry_failed_jobs), so neither its page nor
+# the page of a video that failed in it promises a try.
+def test_cancelled_playlist_promises_no_try(client, make_job):
+    playlist = make_job(request_type='playlist', status='cancelled', title='Playlist')
+    video = make_job(parent_id=playlist.id, status='failed', error=FORBIDDEN, title='Video')
+
+    for job in (playlist, video):
+        page = visible(client.get(f'/job/{job.id}').text)
+        assert 'It is not tried again by itself.' in page
+        assert 'Tries again' not in page
 
 
 # The page swaps its content while it is read, and app.js finds an open menu and the keyboard's
