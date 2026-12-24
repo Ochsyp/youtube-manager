@@ -21,9 +21,8 @@ forward again.
 
 ### Changed
 
-- When YouTube limits the connection, all pages say so in the same words. A failed download then
-  waits 1 hour before its first automatic retry, and up to 6 hours between the next ones. A new
-  playlist or channel waits too, where it asked again every 5 minutes.
+- When YouTube limits the connection, all pages say so in the same words. A failed download, or a
+  new playlist, then waits 1 hour before its first automatic retry and up to 6 between the next.
   ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
 - The README says what the bgutil provider does not do: it does not guarantee that YouTube's bot
   check stays away. Its reason for the provider no longer claims that every download needs one.
@@ -31,9 +30,8 @@ forward again.
 
 ### Fixed
 
-- A finished video stays finished when refreshing its details fails or is cancelled. The page says
-  that it failed and why, and after a bot check the other refreshes that wait stop too. Videos that
-  failed this way before come right by themselves if their file is there.
+- A finished video stays finished when refreshing its details fails or is cancelled, and the page
+  says why it failed. Videos that failed this way before come right by themselves.
   ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
 - A playlist or channel that could not be looked up shows YouTube's own reason.
   ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
