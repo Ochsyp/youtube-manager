@@ -47,16 +47,14 @@ from youtube_manager.jobstate import (
     FAILED_OR_CANCELLED,
     HISTORY_STATUSES,
     MAX_AUTO_RETRIES,
-    PARENT_REQUEST_TYPES,
     QUEUE_STATUSES,
     QUEUED_OR_EXPANDING,
     SKIPPED_STATUS,
+    SUBSCRIPTION_CHECK_INTERVAL_SECONDS,
     TERMINAL_STATUS_SET,
     adopt_existing_download,
     apply_status_update_to_hierarchy,
     compute_effective_status,
-    compute_parent_progress,
-    compute_parent_speed,
     display_speed,
     format_children_summary,
     has_files,
@@ -64,6 +62,7 @@ from youtube_manager.jobstate import (
     is_in_progress,
     is_retriable,
     next_try,
+    ordered_videos,
     parse_progress_value,
     queue_group,
     reset_job_for_retry,
@@ -248,13 +247,14 @@ app.add_middleware(SecurityHeaders)
 # =======================================================
 
 # What an action leaves for the next page to say. `refused` marks one that changed nothing because
-# of what was asked. A refused address also carries itself and the kind picked for it, so the form
-# can show both again.
+# of what was asked. A refused address also carries itself and the choices made with it, so the form
+# can show them again: its kind and, for a subscription, `new_only`.
 class Flash(NamedTuple):
     message: str
     refused: bool = False
     address: Optional[str] = None
     kind: Optional[str] = None
+    new_only: bool = False
 
 
 # Browsers drop a cookie above 4096 bytes, name and attributes included, and the message with it.
@@ -287,6 +287,7 @@ def decode_flash(value: Optional[str]) -> Optional[Flash]:
         fields.get('refused') is True,
         address if isinstance(address, str) else None,
         kind if kind in VALID_REQUEST_TYPES else None,
+        fields.get('new_only') is True,
     )
 
 
@@ -305,14 +306,25 @@ def redirect_with_flash(url: str, message: Optional[str] = None) -> RedirectResp
     return response
 
 
-# redirect_with_flash() for a request that was refused, which the page shows as such. `address` and
-# `kind` are what a form sent, for the page that shows them again.
+# redirect_with_flash() for a request that was refused, which the page shows as such. `address`,
+# `kind` and `new_only` are what a form sent, for the page that shows them again.
 def redirect_refused(
     url: str, message: str, address: Optional[str] = None, kind: Optional[str] = None,
+    new_only: bool = False,
 ) -> RedirectResponse:
     response = RedirectResponse(url, status_code=303)
-    set_flash(response, Flash(message, True, address, kind))
+    set_flash(response, Flash(message, True, address, kind, new_only))
     return response
+
+
+# A count as the messages say it: "1 download", "2 downloads".
+def downloads_text(count: int) -> str:
+    return f"{count} download{'' if count == 1 else 's'}"
+
+
+# How many of a selection were left alone, as an end of a sentence.
+def left_alone_text(count: int) -> str:
+    return f"{count} still in progress {'was' if count == 1 else 'were'} left alone"
 
 
 # Renders `name` with the message the last response left as `flash`, then drops the cookie so the
@@ -393,8 +405,26 @@ def utc_text(value: Optional[datetime]) -> str:
     return f'{moment:%d %b %H:%M} UTC' if moment else ''
 
 
+# A length in seconds as "12:34" or "2:03:04".
+def length_text(seconds: int) -> str:
+    minutes, rest = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f'{hours}:{minutes:02d}:{rest:02d}' if hours else f'{minutes}:{rest:02d}'
+
+
+# yt-dlp's upload date, YYYYMMDD, as "1 December 2026"; anything else as it is.
+def upload_day(value: str) -> str:
+    try:
+        day = datetime.strptime(value, '%Y%m%d')
+    except ValueError:
+        return value
+    return f'{day.day} {day:%B %Y}'
+
+
 templates.env.filters['isotime'] = isotime
 templates.env.filters['utc_text'] = utc_text
+templates.env.filters['length_text'] = length_text
+templates.env.filters['upload_day'] = upload_day
 
 
 # =======================================================
@@ -604,8 +634,6 @@ def validate_url_type(url: str, expected_type: str) -> Optional[str]:
 # against the same status lists rather than keeping their own hardcoded copies.
 templates.env.globals['MAX_AUTO_RETRIES'] = MAX_AUTO_RETRIES
 templates.env.globals['compute_effective_status'] = compute_effective_status
-templates.env.globals['compute_parent_progress'] = compute_parent_progress
-templates.env.globals['compute_parent_speed'] = compute_parent_speed
 templates.env.globals['format_children_summary'] = format_children_summary
 templates.env.globals['display_speed'] = display_speed
 templates.env.globals['has_files'] = has_files
@@ -613,13 +641,13 @@ templates.env.globals['is_deletable'] = is_deletable
 templates.env.globals['is_in_progress'] = is_in_progress
 templates.env.globals['is_retriable'] = is_retriable
 templates.env.globals['next_try'] = next_try
+templates.env.globals['ordered_videos'] = ordered_videos
 templates.env.globals['parse_progress_value'] = parse_progress_value
 templates.env.globals['running_video'] = running_video
 templates.env.globals['stopped_reason'] = stopped_reason
 templates.env.globals['summarize_children'] = summarize_children
 templates.env.globals['video_position'] = video_position
 templates.env.globals['FAILED_OR_CANCELLED'] = FAILED_OR_CANCELLED
-templates.env.globals['PARENT_REQUEST_TYPES'] = PARENT_REQUEST_TYPES
 
 
 # =======================================================
@@ -703,7 +731,7 @@ def queue_download(url: str, request_type: str) -> str:
         # reported as a message, never raised.
         if existing:
             if existing.status not in REQUEUEABLE_STATUSES:
-                return 'Download already exists.'
+                return 'You already have this download.'
             # A row a subscription only recorded was never fetched, so queuing it is no retry.
             first_fetch = existing.status == SKIPPED_STATUS
             if not requeue_job(existing, REQUEUEABLE_STATUSES):
@@ -731,7 +759,7 @@ def retry_job(job_id: int) -> str:
     with Session() as db:
         job = db.get(Download, job_id)
         if not job:
-            return 'Job not found.'
+            return 'Download not found.'
 
         changed = requeue_job(job)
         # Commit even when nothing was requeued: the reset may instead have adopted an
@@ -871,7 +899,7 @@ def describe_deletion(deleted: int, removed: int, skipped_active: int) -> str:
     if removed:
         parts.append(f'removed {removed} without a file from the list')
     if skipped_active:
-        parts.append(f'{skipped_active} still in progress were left alone')
+        parts.append(left_alone_text(skipped_active))
     message = '; '.join(parts)
     return f'{message[0].upper()}{message[1:]}.'
 
@@ -883,7 +911,7 @@ def delete_job(job_id: int) -> str:
     with Session() as db:
         job = db.get(Download, job_id)
         if not job:
-            return 'Job not found.'
+            return 'Download not found.'
 
         deleted, removed, skipped_active = delete_job_files(job)
         # After the files are gone: loading the parent may autoflush and take the write lock.
@@ -1123,7 +1151,8 @@ def retry_all_jobs() -> int:
 @app.post('/cancel-all')
 def cancel_all():
     count = cancel_all_jobs()
-    return redirect_with_flash('/', f'Cancel requested for {count} active job(s).')
+    message = f'Cancelling {downloads_text(count)}.' if count else 'Nothing runs or waits.'
+    return redirect_with_flash('/', message)
 
 
 # POST /retry-all: requeues every failed/cancelled job in the table and reports the count.
@@ -1131,8 +1160,8 @@ def cancel_all():
 def retry_all():
     count = retry_all_jobs()
     if count:
-        return redirect_with_flash('/', f'Retry queued for {count} failed/cancelled job(s).')
-    return redirect_with_flash('/', 'No failed or cancelled jobs to retry.')
+        return redirect_with_flash('/', f'Retrying {downloads_text(count)}.')
+    return redirect_with_flash('/', 'No failed or cancelled downloads to retry.')
 
 
 # GET /history: one page of finished jobs, most recent activity first. The sort and the paging
@@ -1154,8 +1183,7 @@ def history(request: Request, page: int = 1):
         'total': len(jobs),
         'page': page,
         'page_count': page_count,
-        # request.url.path, the fallback in the table partial, would drop the page number and
-        # send every bulk action back to page 1.
+        # With the page number, so a bulk action comes back to the page it was started on.
         'return_to': f'/history?page={page}' if page > 1 else '/history',
     })
 
@@ -1163,6 +1191,55 @@ def history(request: Request, page: int = 1):
 # =======================================================
 #             SUBSCRIPTION PAGE AND ACTIONS
 # =======================================================
+
+# How long a subscription that is on may go without a successful check before the page says so. A
+# failed check is only in the worker's log, and a long download holds the checks up too, so the page
+# tells the time of the last good one and not why. Four checks fit in.
+CHECK_OVERDUE_AFTER = timedelta(seconds=4 * SUBSCRIPTION_CHECK_INTERVAL_SECONDS)
+
+
+# How a subscription stands: 'off'; 'overdue'; 'checked'; 'asked', a known one whose older videos come
+# with the next check; or 'new', before its first check. `last_checked` is its last successful check,
+# and empty again once someone asked for the older videos.
+def subscription_state(sub: Subscription, now: Optional[datetime] = None) -> str:
+    now = now or datetime.now(timezone.utc)
+    if not sub.enabled:
+        return 'off'
+    known = sub.channel_id is not None or sub.playlist_id is not None
+    # One never looked up has had no successful check since it was added. One known without a check
+    # may have been asked for its older videos a minute ago, and nothing stored says when.
+    since = sub.last_checked if sub.last_checked or known else sub.created_at
+    if since and now - normalize_datetime(since) > CHECK_OVERDUE_AFTER:
+        return 'overdue'
+    if sub.last_checked:
+        return 'checked'
+    return 'asked' if known and sub.backfill_existing else 'new'
+
+
+# A subscription as the page shows it. `address` is set when another one has the same name, such as
+# a second tab of the same channel.
+class SubscriptionRow(NamedTuple):
+    sub: Subscription
+    name: str
+    address: Optional[str]
+    state: str
+
+
+# The rows for `subs`: each by the name of its playlist or channel, or by its address until the worker
+# has looked that up.
+def subscription_rows(subs: list[Subscription]) -> list[SubscriptionRow]:
+    def name(sub: Subscription) -> Optional[str]:
+        if sub.subscription_type == 'playlist':
+            return sub.playlist.title if sub.playlist else None
+        return sub.channel.name if sub.channel else None
+
+    addresses = [sub.url.removeprefix('https://www.') for sub in subs]
+    names = [name(sub) or address for sub, address in zip(subs, addresses)]
+    return [
+        SubscriptionRow(sub, shown, address if names.count(shown) > 1 else None, subscription_state(sub))
+        for sub, shown, address in zip(subs, names, addresses)
+    ]
+
 
 # GET /subscriptions: every subscription, newest first, with the channel or playlist the worker
 # resolved it to.
@@ -1176,12 +1253,21 @@ def subscriptions(request: Request):
             .all()
         )
 
-    return render_template(request, 'subscriptions.html', {'subscriptions': subs})
+    return render_template(request, 'subscriptions.html', {
+        'subscriptions': subscription_rows(subs),
+        'check_minutes': SUBSCRIPTION_CHECK_INTERVAL_SECONDS // 60,
+    })
+
+
+SUBSCRIBED_ALREADY_MESSAGE = 'You already have this subscription.'
+CHECKS_RUN_MESSAGE = (
+    f'Checks run every {SUBSCRIPTION_CHECK_INTERVAL_SECONDS // 60} minutes, between downloads.'
+)
 
 
 # POST /subscriptions/add: validates and canonicalises the URL as /add does, then records the
-# subscription unless one already exists for it. Queues nothing itself -- the worker's periodic
-# check resolves the target and downloads from it.
+# subscription unless one already exists for it; a refusal brings what was sent back into the form.
+# Queues nothing itself -- the worker's periodic check resolves the target and downloads from it.
 @app.post('/subscriptions/add')
 def add_subscription(
     url: str = Form(...),
@@ -1191,48 +1277,53 @@ def add_subscription(
     if not validate_request_type(subscription_type):
         return redirect_refused('/subscriptions', 'Invalid subscription type.')
 
-    # Only YouTube URLs, as in /add.
+    # backfill_existing arrives as the form's string, so it is compared rather than cast --
+    # bool('false') is True and would silently subscribe with backfill on.
+    new_only = backfill_existing != 'true'
+
+    # A refusal keeps all that was sent: with the choice lost, the corrected address would fetch
+    # every older video of a channel somebody wanted only the new ones of.
     url = url.strip()
+
+    def refused(message: str) -> RedirectResponse:
+        return redirect_refused('/subscriptions', message, url, subscription_type, new_only)
+
+    # Only YouTube URLs, as in /add.
     if not youtube_domain(url):
-        return redirect_refused('/subscriptions', NOT_YOUTUBE_MESSAGE)
+        return refused(NOT_YOUTUBE_MESSAGE)
     if not names_download(url):
-        return redirect_refused('/subscriptions', NOT_DOWNLOADABLE_MESSAGE)
+        return refused(NOT_DOWNLOADABLE_MESSAGE)
 
     # Classified before normalising -- see /add.
     detected = validate_url_type(url, subscription_type)
     if detected:
-        return redirect_refused(
-            '/subscriptions',
-            f'This address is a {detected}, not a {subscription_type}.',
-        )
+        return refused(f'This address is a {detected}, not a {subscription_type}.')
 
-    url = normalize_url(url, subscription_type)
+    address = normalize_url(url, subscription_type)
 
     # The unique constraint on url blocks duplicates; this check gives the friendlier message. Of
     # two submissions that race past it, the second meets the constraint at its commit and gets
     # the same message.
     with Session() as db:
-        exists = db.query(Subscription).filter(Subscription.url == url).first()
+        exists = db.query(Subscription).filter(Subscription.url == address).first()
 
         if exists:
-            return redirect_with_flash('/subscriptions', 'Subscription already exists.')
+            return refused(SUBSCRIBED_ALREADY_MESSAGE)
 
-        # backfill_existing arrives as the form's string, so it is compared rather than cast --
-        # bool('false') is True and would silently subscribe with backfill on.
         sub = Subscription(
-            url=url,
+            url=address,
             subscription_type=subscription_type,
             enabled=True,
-            backfill_existing=(backfill_existing == 'true'),
+            backfill_existing=not new_only,
         )
         db.add(sub)
         try:
             db.commit()
         except IntegrityError:
             db.rollback()
-            return redirect_with_flash('/subscriptions', 'Subscription already exists.')
+            return refused(SUBSCRIBED_ALREADY_MESSAGE)
 
-    return redirect_with_flash('/subscriptions', 'Subscription added.')
+    return redirect_with_flash('/subscriptions', f'Subscribed. {CHECKS_RUN_MESSAGE}')
 
 
 # POST /subscriptions/delete/{id}: drops the subscription row, reporting success even when the id
@@ -1241,7 +1332,7 @@ def add_subscription(
 def delete_subscription_route(subscription_id: int):
     remove_subscription(subscription_id)
 
-    return redirect_with_flash('/subscriptions', 'Subscription deleted.')
+    return redirect_with_flash('/subscriptions', 'Subscription deleted. What it downloaded stays.')
 
 
 # Paused subscriptions are never checked for new videos, but keep their history
@@ -1253,14 +1344,14 @@ def toggle_subscription_enabled(subscription_id: int):
         if not sub:
             return redirect_refused('/subscriptions', 'Subscription not found.')
         sub.enabled = not sub.enabled
-        message = f"Subscription {'enabled' if sub.enabled else 'disabled'}."
+        message = f"Switched {'on' if sub.enabled else 'off'}."
         db.commit()
     return redirect_with_flash('/subscriptions', message)
 
 
-# The "download all existing" preference only governs a subscription's first scan
-# (see worker.check_subscriptions), so flipping it later does nothing on its own --
-# "Download existing now" below, which sets it too, is what queues what was skipped.
+# "Older videos too" or "New videos only" governs a subscription's first scan alone (see
+# worker.check_subscriptions), so flipping it later does nothing on its own, and the page offers it
+# only before that scan. "Get older videos now" below, which sets it too, queues what was skipped.
 @app.post('/subscriptions/{subscription_id}/toggle-backfill')
 def toggle_subscription_backfill(subscription_id: int):
     with Session() as db:
@@ -1268,7 +1359,7 @@ def toggle_subscription_backfill(subscription_id: int):
         if not sub:
             return redirect_refused('/subscriptions', 'Subscription not found.')
         sub.backfill_existing = not sub.backfill_existing
-        message = f"Backfill preference set to {'download all existing' if sub.backfill_existing else 'only new'}."
+        message = f"Changed to {'older videos too' if sub.backfill_existing else 'new videos only'}."
         db.commit()
     return redirect_with_flash('/subscriptions', message)
 
@@ -1287,7 +1378,7 @@ def backfill_subscription_now(subscription_id: int):
         if not sub.enabled:
             return redirect_refused(
                 '/subscriptions',
-                'Enable the subscription first -- a disabled subscription is never checked.',
+                'Switch the subscription on first. One that is off is never checked.',
             )
 
         # Both stay empty until the worker's periodic check resolves them (see
@@ -1296,7 +1387,7 @@ def backfill_subscription_now(subscription_id: int):
         if sub.channel_id is None and sub.playlist_id is None:
             return redirect_refused(
                 '/subscriptions',
-                'Subscription has not finished its first scan yet -- try again in a minute.',
+                f'Its first check is still to come. {CHECKS_RUN_MESSAGE}',
             )
 
         # A fresh scan, not a requeue here: the scan queues the skipped rows in its own order. Both
@@ -1310,8 +1401,7 @@ def backfill_subscription_now(subscription_id: int):
 
     return redirect_with_flash(
         '/subscriptions',
-        'Skipped videos are queued at the next subscription check, which runs every 30 minutes '
-        'between downloads.',
+        f'The older videos are queued at the next check. {CHECKS_RUN_MESSAGE}',
     )
 
 
@@ -1341,7 +1431,7 @@ def job_details(request: Request, job_id: int):
     # job.html and its partials dereference the job unconditionally, so a missing one has to
     # be turned away here rather than rendered as an empty page.
     if not job:
-        return redirect_refused('/', 'Job not found.')
+        return redirect_refused('/', 'Download not found.')
 
     # The baseline covers the children too, so a playlist page keeps repolling while only its
     # children are moving.
@@ -1418,10 +1508,9 @@ REDOWNLOAD_REFUSED_MESSAGE = 'Still in progress. Its details can be refreshed on
 def describe_redownload(requested: int, in_progress: int) -> str:
     if in_progress:
         return (
-            f'Refreshing the details of {requested} item(s). '
-            f'{in_progress} still in progress were left alone.'
+            f'Refreshing the details of {downloads_text(requested)}. {left_alone_text(in_progress)}.'
         )
-    return f'Refreshing the details of {requested} item(s).'
+    return f'Refreshing the details of {downloads_text(requested)}.'
 
 
 # POST /job/{job_id}/redownload: queues a fresh fetch for the job and its children, then back to
@@ -1431,7 +1520,7 @@ def request_redownload(job_id: int):
     with Session() as db:
         job = load_job(db, job_id)
         if not job:
-            return redirect_refused('/', 'Job not found.')
+            return redirect_refused('/', 'Download not found.')
 
         # The stored id, so nothing from the request ends up in the redirect.
         page = f'/job/{job.id}'
@@ -1490,29 +1579,27 @@ def redownload_all():
         count = len(jobs)
 
     if not count:
-        return redirect_with_flash('/history', 'No history entries to refresh.')
-    entries = 'entry' if requested == 1 else 'entries'
-    message = f'Refreshing the details of {requested} history {entries}.'
-    if requested < count:
-        message += f' {count - requested} still in progress were left alone.'
-    return redirect_with_flash('/history', message)
+        return redirect_with_flash('/history', 'The history is empty.')
+    return redirect_with_flash('/history', describe_redownload(requested, count - requested))
 
 
 # GET /job/{job_id}/log: the whole log for one job on its own page. A missing job still renders
-# the page, with "Job not found." where the log would be.
+# the page, with "Download not found." where the log would be.
 @app.get('/job/{job_id}/log')
 def view_job_log(request: Request, job_id: int):
     with Session() as db:
         job = load_job(db, job_id)
 
     if not job:
-        return render_template(request, 'log.html', {'job': None, 'log_content': 'Job not found.', 'job_last_update': None})
+        return render_template(request, 'log.html', {
+            'job': None, 'log_content': 'Download not found.', 'job_last_update': None,
+        })
 
     job_last_update = compute_latest_timestamp(job, include_children=True)
 
     return render_template(request, 'log.html', {
         'job': job,
-        'log_content': job.log or 'No log available.',
+        'log_content': job.log or '',
         'job_last_update': job_last_update.isoformat() if job_last_update else None,
     })
 
@@ -1568,20 +1655,24 @@ def sweep_existing():
 # =======================================================
 #                  BULK ACTION ROUTES
 # =======================================================
-# Apply retry/cancel/redownload/delete to the job IDs checked in the shared downloads table. Each
+# Apply retry/cancel/redownload/delete to the job IDs ticked on the start page or in the history. Each
 # loads the whole selection and commits once -- a session per row would take SQLite's single write
 # lock once per row, with the worker queued behind every one.
+
+NOTHING_SELECTED_MESSAGE = 'Nothing was selected.'
+
 
 # POST /bulk/retry: requeues the failed/cancelled work in every selected job.
 @app.post('/bulk/retry')
 def bulk_retry(job_ids: list[int] = Form(default=[]), return_to: str = Form('/')):
     with Session() as db:
         jobs = load_jobs(db, job_ids)
-        for job in jobs:
-            requeue_job(job)
+        count = sum(1 for job in jobs if requeue_job(job))
         db.commit()
-        count = len(jobs)
-    message = f'Retry applied to {count} item(s).' if count else 'No items selected.'
+    if jobs:
+        message = f'Retrying {downloads_text(count)}.' if count else 'No failed downloads to retry.'
+    else:
+        message = NOTHING_SELECTED_MESSAGE
     return redirect_with_flash(safe_return_path(return_to), message)
 
 
@@ -1593,7 +1684,7 @@ def bulk_cancel(job_ids: list[int] = Form(default=[]), return_to: str = Form('/'
         jobs = load_jobs(db, job_ids)
         cancelled = sum(1 for job in jobs if request_job_cancel(job))
         db.commit()
-    message = f'Cancel requested for {cancelled} item(s).' if jobs else 'No items selected.'
+    message = f'Cancelling {downloads_text(cancelled)}.' if jobs else NOTHING_SELECTED_MESSAGE
     return redirect_with_flash(safe_return_path(return_to), message)
 
 
@@ -1608,7 +1699,7 @@ def bulk_redownload(job_ids: list[int] = Form(default=[]), return_to: str = Form
                 requested += 1
         db.commit()
         count = len(jobs)
-    message = describe_redownload(requested, count - requested) if count else 'No items selected.'
+    message = describe_redownload(requested, count - requested) if count else NOTHING_SELECTED_MESSAGE
     return redirect_with_flash(safe_return_path(return_to), message)
 
 
@@ -1635,7 +1726,7 @@ def bulk_delete(job_ids: list[int] = Form(default=[]), return_to: str = Form('/h
                 settle_idle_parent(job.parent)
         db.commit()
 
-    message = describe_deletion(deleted, removed, skipped_active) if jobs else 'No items selected.'
+    message = describe_deletion(deleted, removed, skipped_active) if jobs else NOTHING_SELECTED_MESSAGE
     return redirect_with_flash(safe_return_path(return_to), message)
 
 

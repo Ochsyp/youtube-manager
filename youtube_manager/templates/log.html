@@ -1,58 +1,30 @@
 {% extends "base.html" %}
 
-{% import "partials/status_label.html" as status %}
-
 {# Full log page for one job (GET /job/<id>/log). Requires `log_content` and `job`, which is None
    when the id matches nothing: the page still renders, with the reason in `log_content` and no
    polling. `job_last_update` is the polling baseline and may be None, which the script below
    renders as an empty string so the poller starts without one. #}
-{% block title %}Log{% if job %}: {{ job.title or 'Job %d' | format(job.id) }}{% endif %}{% endblock %}
+{% block title %}Log{% if job %}: {{ job.title or 'Download %d' | format(job.id) }}{% endif %}{% endblock %}
 
 {% block content %}
 {# The script has to be included inside the block, for the reason base.html's header gives. #}
 {% include "partials/log_display.html" %}
 
-{# Page heading. The Back to job link needs an id to link to, so it appears only when one resolved. #}
-<div class="section-header">
-    <h1>Job Log</h1>
-    {% if job %}
-    <a class="button" href="/job/{{ job.id }}">Back to job</a>
-    {% endif %}
-</div>
+{% import "partials/job_actions.html" as actions %}
 
-{# A missing job still renders this page, with the reason in log_content. #}
 {% if job %}
-    <section>
-        <div class="scroll">
-        <table>
-            <tr>
-                <th>Job ID</th>
-                <td><a href="/job/{{ job.id }}">{{ job.id }}</a></td>
-            </tr>
-            <tr>
-                <th>Type</th>
-                <td>{{ job.request_type }}</td>
-            </tr>
-            <tr>
-                <th>Title</th>
-                <td>{{ job.title or 'N/A' }}</td>
-            </tr>
-            <tr>
-                <th>Status</th>
-                <td>{{ status.status_label(compute_effective_status(job)) }}</td>
-            </tr>
-        </table>
-        </div>
-    </section>
-
-    <section>
-        <h2>Log Output</h2>
-        {# The element LogDisplay binds to, by class: rendered once with log_content here, then its
-           text replaced from each poll response, with the reader's scroll position preserved. #}
-        <div class="log-output">{{ log_content }}</div>
-    </section>
+    <a class="up" href="/job/{{ job.id }}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg>{{ actions.job_name(job) }}</a>
+    <h1>Whole log</h1>
+    {# The element LogDisplay binds to, by class: rendered once with log_content here, then its text
+       replaced from each poll response, with the reader's scroll position preserved. An empty one
+       says so by its style. #}
+    <div class="log-output whole" tabindex="0" role="region" aria-label="Whole log">{{ log_content }}</div>
 {% else %}
-    <p>{{ log_content }}</p>
+    {# A missing job still renders this page, with the reason in log_content. #}
+    <section class="empty">
+        <h1>{{ log_content }}</h1>
+        <p>It may have been removed. <a href="/history">Look in the History</a>.</p>
+    </section>
 {% endif %}
 
 <script>

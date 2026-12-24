@@ -30,11 +30,9 @@ function showLocalTimes(root) {
 
 // ---------- Selecting several ----------
 
-// Set every row checkbox to match the "select all" checkbox, then refresh the button states.
-function toggleAllRows(masterCheckbox) {
-    document.querySelectorAll('.row-select').forEach((box) => {
-        box.checked = masterCheckbox.checked;
-    });
+// Tick every row on the page.
+function selectAllRows() {
+    document.querySelectorAll('.row-select').forEach((box) => { box.checked = true; });
     updateBulkActionButtons();
 }
 
@@ -73,15 +71,15 @@ function confirmBulkDelete() {
     const files = [...document.querySelectorAll('.row-select:checked[data-deletable="1"]')]
         .some((box) => box.dataset.hasFiles === '1');
     return confirm(files
-        ? 'Delete all selected items and their files? This cannot be undone.'
-        : 'Remove the selected entries from the list? They have no finished files, and a partial '
+        ? 'Delete the selected downloads and their files? This cannot be undone.'
+        : 'Remove the selected downloads from the list? They have no finished files, and a partial '
           + 'download is deleted.');
 }
 
-// Show or hide the start page's checkboxes. The mode sits on the box around the refreshed part, so
-// a refresh does not end it.
+// Show or hide the checkboxes. The mode sits on the box around the rows, so a refresh of the start
+// page does not end it.
 function setSelecting(on) {
-    document.getElementById('queue-content').classList.toggle('selecting', on);
+    document.querySelector('.selectable').classList.toggle('selecting', on);
     if (!on) {
         document.querySelectorAll('.row-select').forEach((box) => { box.checked = false; });
     }
@@ -114,15 +112,16 @@ document.addEventListener('keydown', (event) => {
 
 // ---------- Adding an address ----------
 
-// Pick Video, Playlist or Channel by the pasted address. Only a change of what the address is moves
-// the choice, so one made by hand stays while the rest of the address is typed.
+// Pick Video, Playlist or Channel by the pasted address, where the form offers it. Only a change of
+// what the address is moves the choice, so one made by hand stays while the rest is typed.
 function pickKind(form) {
+    const choice = form.elements[form.dataset.kindField];
     const kinds = JSON.parse(form.dataset.kinds).map(([kind, pattern]) => [kind, new RegExp(pattern, 'i')]);
     const find = (address) => kinds.find(([, pattern]) => pattern.test(address.trim()))?.[0];
     let last = find(form.elements.url.value);
     form.elements.url.addEventListener('input', () => {
         const kind = find(form.elements.url.value);
-        if (kind && kind !== last) form.elements.request_type.value = kind;
+        if (kind && kind !== last) choice.value = kind;
         last = kind;
     });
 }
@@ -137,7 +136,7 @@ function answerSubmit(form) {
             return;
         }
         button.setAttribute('aria-disabled', 'true');
-        button.textContent = 'Adding…';
+        button.textContent = form.dataset.busy;
     });
     // Coming back with the browser's Back button shows the page as it was left.
     window.addEventListener('pageshow', () => {
@@ -238,17 +237,18 @@ function announceEndings(container, before) {
     container.querySelectorAll('[data-job]').forEach((row) => {
         const group = before.get(row.dataset.job);
         if (!group || group === row.dataset.group) return;
-        const name = row.querySelector('a')?.textContent.trim();
+        const name = row.dataset.name || row.querySelector('a')?.textContent.trim();
         if (row.dataset.group === 'finished') news.push(`${name} finished.`);
         if (row.dataset.group === 'stopped') news.push(`${name} stopped.`);
     });
-    if (news.length) document.getElementById('queue-news').textContent = news.join(' ');
+    if (news.length) document.getElementById('news').textContent = news.join(' ');
 }
 
-// Replace the start page's lists with a fresh copy, keeping what the reader is doing: the ticked
-// rows, an open menu and the keyboard's place, each found again by its value or id.
-function swapQueue(container, html) {
-    if (container.lastHtml === html) return;
+// Replace what is in `container` with a fresh copy, keeping what the reader is doing: the ticked
+// rows, an open menu and the keyboard's place, each found again by its value or id. Returns whether
+// there was anything to replace.
+function swapSection(container, html) {
+    if (container.lastHtml === html) return false;
     container.lastHtml = html;
 
     const ticked = new Set([...container.querySelectorAll('.row-select:checked')].map((box) => box.value));
@@ -273,6 +273,7 @@ function swapQueue(container, html) {
     showLocalTimes(container);
     updateBulkActionButtons();
     announceEndings(container, groups);
+    return true;
 }
 
 // Keep the start page's lists current; `latest` is the state they were rendered with.
@@ -282,7 +283,7 @@ function followQueue(latest, interval) {
         const response = await fetch(
             '/api/queue/section', { cache: 'no-store', signal: timeLimit(10000) });
         if (!response.ok) return false;
-        swapQueue(container, await response.text());
+        swapSection(container, await response.text());
         return true;
     });
     if (latest) poller.setLatestTimestamp(latest);

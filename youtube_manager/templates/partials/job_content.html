@@ -1,182 +1,125 @@
-{# Everything on the job details page below the nav: the metadata table, the child list, and the
-   tail of the log. Rendered inline by job.html and served on its own by GET /api/job/<id>/section,
-   which that page swaps into #job-content on a timer. Requires `job`; `job_log` is optional and
-   its section is dropped when it is absent. Refresh details, for the job or one child, is offered
-   only while that job is not in progress. A video with automatic retries spent shows
-   `auto_retry_attempts` out of the MAX_AUTO_RETRIES global under its status. #}
+{# Everything on a download's own page below the head: how it stands with what can be done about it,
+   the facts, the videos of a playlist or channel, and the end of the log. Rendered inline by
+   job.html and served on its own by GET /api/job/<id>/section, which that page swaps into
+   #job-content when something changed. Requires `job`; `job_log` is None without a log.
+   data-job, data-group and data-name tell app.js which download finished or stopped meanwhile. #}
 
-{% import "partials/status_label.html" as status %}
 {% import "partials/job_actions.html" as actions %}
 
-{# The compute_* and format_* helpers used here are app.py globals from jobstate. #}
-{% set effective_status = compute_effective_status(job) %}
+{% set status = compute_effective_status(job) %}
+{% set videos = ordered_videos(job) %}
+{% set groups = {'completed': 'finished', 'failed': 'stopped', 'cancelled': 'stopped'} %}
 
-<div class="section-header">
-    <h1>Job Details</h1>
-    {{ actions.job_actions(job) }}
-</div>
+{% set up_link, up_name = ('/job/%d' | format(job.parent.id), actions.job_name(job.parent)) if job.parent
+   else ('/', 'Downloads') if is_in_progress(job) else ('/history', 'History') %}
+<a class="up" id="up" href="{{ up_link }}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg>{{ up_name }}</a>
+<h1>{{ actions.job_name(job) }}</h1>
 
-<section>
-    <div class="scroll">
-    <table>
-        <tr>
-            <th>ID</th>
-            <td>{{ job.id }}</td>
-        </tr>
-        <tr>
-            <th>Type</th>
-            <td>{{ job.request_type }}</td>
-        </tr>
-        <tr>
-            {# noreferrer as well as noopener: the target is a third-party page. #}
-            <th>URL</th>
-            <td><a href="{{ job.url }}" target="_blank" rel="noopener noreferrer">{{ job.url }}</a></td>
-        </tr>
-        <tr>
-            <th>Title</th>
-            <td>{{ job.title or 'N/A' }}</td>
-        </tr>
-        <tr>
-            <th>Status</th>
-            <td>
-                {{ status.status_label(effective_status) }}
-                {% if job.auto_retry_attempts %}
-                    <br><small>auto-retry {{ job.auto_retry_attempts }}/{{ MAX_AUTO_RETRIES }}</small>
-                {% endif %}
-            </td>
-        </tr>
-        <tr>
-            <th>Created</th>
-            <td>{{ actions.moment(job.created_at) }}</td>
-        </tr>
-        <tr>
-            <th>Completed</th>
-            <td>{{ actions.moment(job.completed_at) if job.completed_at else '-' }}</td>
-        </tr>
-        <tr>
-            <th>Channel</th>
-            <td>{{ job.channel.name if job.channel else '-' }}</td>
-        </tr>
-        <tr>
-            <th>Playlist</th>
-            <td>{{ job.playlist.title if job.playlist else '-' }}</td>
-        </tr>
-        <tr>
-            <th>Playlist index</th>
-            <td>{{ job.playlist_index or '-' }}</td>
-        </tr>
-        <tr>
-            {# For a parent this is completion across all of its children; for a single video it is
-               the video's own download progress. #}
-            <th>Progress</th>
-            <td>
-                {{ compute_parent_progress(job) or '-' }}
-                {% set children_summary = format_children_summary(job) %}
-                {% if children_summary %}
-                    <br><small>{{ children_summary }}</small>
-                {% endif %}
-            </td>
-        </tr>
-        <tr>
-            {# While a child is downloading this is that child's live speed; once nothing is
-               transferring it becomes the average speed across all children. #}
-            <th>Speed</th>
-            <td>
-                {{ compute_parent_speed(job) or '-' }}
-                {% if job.children %}
-                    <br><small>{{ 'current child' if effective_status == 'downloading' else 'average across children' }}</small>
-                {% endif %}
-            </td>
-        </tr>
-        <tr>
-            <th>Duration</th>
-            <td>{{ '%d:%02d'|format(job.duration // 60, job.duration % 60) if job.duration else '-' }}</td>
-        </tr>
-        <tr>
-            {# yt-dlp reports this as YYYYMMDD, and it is shown as-is. #}
-            <th>Uploaded</th>
-            <td>{{ job.upload_date or '-' }}</td>
-        </tr>
-        <tr>
-            {# Counts as they stood at download time; nothing refreshes them afterwards. #}
-            <th>Views / Likes</th>
-            <td>
-                {{ '{:,}'.format(job.view_count) if job.view_count else '-' }}
-                /
-                {{ '{:,}'.format(job.like_count) if job.like_count else '-' }}
-            </td>
-        </tr>
-        <tr>
-            {# Where the organizer filed the media file, once it has been moved into the library. #}
-            <th>File</th>
-            <td>{{ job.filename or '-' }}</td>
-        </tr>
-        <tr>
-            {# Only while the job is actually failed/cancelled: a stored error outlives the retry
-               that cleared it, and showing it next to a green status reads as a fresh failure. #}
-            <th>Error</th>
-            {% if job.error and effective_status in FAILED_OR_CANCELLED %}
-                <td class="error">{{ job.error }}</td>
-            {% else %}
-                <td>-</td>
-            {% endif %}
-        </tr>
-    </table>
-    </div>
-</section>
-
-<section>
-    <h2>Child Items</h2>
-    {# A playlist/channel parent has these once it has expanded; a single video never does. #}
-    {% if job.children %}
-        <div class="scroll" tabindex="0" role="region" aria-label="Child items">
-        <table>
-            <thead>
-                <tr>
-                    <th>ID</th>
-                    <th>Title</th>
-                    <th>Status</th>
-                    <th>Progress</th>
-                    <th>Speed</th>
-                    <th>Playlist index</th>
-                    <th>Created</th>
-                    <th>Actions</th>
-                </tr>
-            </thead>
-
-            <tbody>
-                {% for child in job.children %}
-                    <tr>
-                        <td><a href="/job/{{ child.id }}">{{ child.id }}</a></td>
-                        <td><a href="/job/{{ child.id }}">{{ child.title or child.url or 'Child download' }}</a></td>
-                        <td>
-                            {{ status.status_label(compute_effective_status(child)) }}
-                            {% if child.auto_retry_attempts %}
-                                <br><small>auto-retry
-                                    {{- ' ' }}{{ child.auto_retry_attempts }}/{{ MAX_AUTO_RETRIES }}</small>
-                            {% endif %}
-                        </td>
-                        {# Each child's own figures, not the parent aggregate shown above. #}
-                        <td>{{ child.progress or '-' }}</td>
-                        <td>{{ child.speed or '-' }}</td>
-                        <td>{{ child.playlist_index or '-' }}</td>
-                        <td>{{ actions.moment(child.created_at) }}</td>
-                        {# Just this one video, without redoing the whole playlist or channel. #}
-                        <td>{{ actions.refresh_details(child) }}</td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+{% if running_video(job) %}
+    {{ actions.running_panel(job, own_page=true) }}
+{% else %}
+    {% set again = next_try(job) if status == 'failed' else none %}
+    <section class="verdict" aria-label="How it stands" data-job="{{ job.id }}" data-group="{{ groups.get(status, 'waiting') }}" data-name="{{ actions.job_name(job) }}">
+        {% if status == 'failed' %}
+            <h2 class="why">{{ stopped_reason(job) }}</h2>
+            <p>{{ actions.next_try_words(again) }}</p>
+        {% elif status == 'cancelled' %}
+            <h2>Cancelled {{ actions.moment(job.updated_at) }}</h2>
+            {% if videos %}<p>{{ format_children_summary(job) }}</p>{% endif %}
+        {% elif status == 'completed' %}
+            <h2>Finished {{ actions.moment(job.completed_at or job.updated_at) }}</h2>
+            {% if videos %}<p>{{ format_children_summary(job) }}</p>{% endif %}
+        {% elif status == 'deleted' %}
+            <h2>Removed</h2>
+            <p>It is on no list any more. Refresh details downloads it again.</p>
+        {% elif status == 'skipped' %}
+            <h2>Skipped</h2>
+            <p>It is older than the subscription that found it. Refresh details downloads it.</p>
+        {% else %}
+            <h2>{{ actions.waiting_words(status) }}</h2>
+            <p>{% if videos %}{{ format_children_summary(job) }}
+                {%- elif job.auto_retry_attempts %}Automatic try {{ job.auto_retry_attempts }} of {{ MAX_AUTO_RETRIES }}
+                {%- else %}Added {{ actions.moment(job.created_at) }}{% endif %}</p>
+        {% endif %}
+        <div class="actions">
+            {{ actions.cancel(job) }}
+            {{ actions.retry(job, 'Retry now' if again else 'Retry', 'primary') }}
+            {{ actions.refresh_details(job) }}
+            {{ actions.remove(job) }}
         </div>
-    {% else %}
-        <p>No child items for this job.</p>
+    </section>
+{% endif %}
+
+{# Only what is known. The counts are those of the day it was downloaded; nothing refreshes them. #}
+<dl class="facts-list">
+    {% if job.channel and job.channel.name %}<div><dt>Channel</dt><dd>{{ job.channel.name }}</dd></div>{% endif %}
+    {% if job.playlist and job.playlist.title and not videos %}
+        <div><dt>Playlist</dt><dd>{{ job.playlist.title }}{% if job.playlist_index %}, number {{ job.playlist_index }}{% endif %}</dd></div>
+    {% elif job.playlist_index %}
+        <div><dt>Episode</dt><dd>{{ job.playlist_index }}</dd></div>
     {% endif %}
-</section>
+    {# noreferrer as well as noopener: the target is a third-party page. #}
+    <div><dt>Address</dt><dd><a id="address" href="{{ job.url }}" target="_blank" rel="noopener noreferrer">{{ job.url | replace('https://www.', '', 1) }}</a></dd></div>
+    {% if job.upload_date %}<div><dt>Uploaded</dt><dd>{{ job.upload_date | upload_day }}</dd></div>{% endif %}
+    {% if job.duration %}<div><dt>Length</dt><dd>{{ job.duration | length_text }}</dd></div>{% endif %}
+    {% if job.view_count %}<div><dt>Views</dt><dd>{{ '{:,}'.format(job.view_count) }} when it was downloaded</dd></div>{% endif %}
+    {% if job.like_count %}<div><dt>Likes</dt><dd>{{ '{:,}'.format(job.like_count) }} when it was downloaded</dd></div>{% endif %}
+    <div><dt>Added</dt><dd>{{ actions.moment(job.created_at) }}</dd></div>
+    {# Where the organizer filed the video, once it is in the library. #}
+    {% if job.filename %}<div><dt>File</dt><dd>{{ job.filename }}</dd></div>{% endif %}
+    {# A stored error outlives the retry that cleared it, so it shows on a stopped download only. #}
+    {% if job.error and status in FAILED_OR_CANCELLED %}
+        <div><dt>Original message</dt><dd class="original">{{ job.error }}</dd></div>
+    {% endif %}
+    <div><dt>Number in the logs</dt><dd>{{ job.id }}</dd></div>
+</dl>
+
+{% if videos %}
+    <section class="group">
+        <div class="group-head"><h2>Videos <span class="count">{{ videos | length }}</span></h2></div>
+        {% set numbers = [1] + (videos | map(attribute='playlist_index') | select | list) %}
+        <ul class="rows" style="--digits: {{ numbers | max | string | length }}">
+            {% for video in videos %}
+                {% set state = compute_effective_status(video) %}
+                {% set percent = parse_progress_value(video.progress) %}
+                <li data-job="{{ video.id }}" data-group="{{ groups.get(state, 'waiting') }}">
+                    {% if video.playlist_index %}<span class="number">{{ video.playlist_index }}</span>{% endif %}
+                    <div class="text">
+                        <a id="job-{{ video.id }}-open" href="/job/{{ video.id }}">{{ actions.job_name(video) }}</a>
+                        {% if state == 'failed' %}
+                            <p class="why">{{ stopped_reason(video) }}</p>
+                            <p>{{ actions.next_try_words(next_try(video)) }}</p>
+                        {% else %}
+                            <p>{% if state == 'completed' %}Finished
+                                {%- elif state == 'cancelled' %}Cancelled
+                                {%- elif state == 'deleted' %}Removed
+                                {%- elif state == 'skipped' %}Skipped
+                                {%- elif state == 'downloading' %}Downloading{% if percent is not none %}, {{ percent | int }}%{% endif %}
+                                {%- else %}{{ actions.waiting_words(state) }}{% endif %}
+                                {%- if video.auto_retry_attempts and is_in_progress(video) %}, automatic try {{ video.auto_retry_attempts }} of {{ MAX_AUTO_RETRIES }}{% endif %}</p>
+                        {% endif %}
+                    </div>
+                    {# Just this one video, without redoing the whole playlist or channel. #}
+                    {% if not is_in_progress(video) %}
+                        <div class="actions">
+                            {% call actions.menu('job-%d-menu' | format(video.id), 'More actions for ' ~ actions.job_name(video)) %}
+                                {{ actions.retry(video) }}
+                                {{ actions.refresh_details(video) }}
+                            {% endcall %}
+                        </div>
+                    {% endif %}
+                </li>
+            {% endfor %}
+        </ul>
+    </section>
+{% endif %}
 
 {% if job_log %}
-<section>
-    {# The tail only; the View log button opens the whole thing. #}
-    <h2>Recent log output</h2>
-    <div class="log-output">{{ job_log }}</div>
-</section>
+    <section class="group">
+        <div class="group-head">
+            <h2>Log, last lines</h2>
+            <a id="whole-log" href="/job/{{ job.id }}/log">Whole log</a>
+        </div>
+        <div class="log-output" id="log" tabindex="0" role="region" aria-label="Last lines of the log">{{ job_log }}</div>
+    </section>
 {% endif %}

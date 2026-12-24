@@ -375,7 +375,7 @@ def test_redownload_refused_while_active(client, db, make_job, library):
     page = client.post('/bulk/redownload', data={'job_ids': [parent.id, done.id], 'return_to': '/'})
 
     assert statuses(db, parent, running_child, done) == ['queued', 'downloading', 'redownload']
-    assert '1 still in progress were left alone' in page.text
+    assert '1 still in progress was left alone' in page.text
     redownloadable = dict(re.findall(
         r'name="job_ids" value="(\d+)"[^>]*data-redownloadable="(\d)"', client.get('/').text,
     ))
@@ -593,7 +593,7 @@ def test_cancel_leaves_stopped_jobs_unflagged(client, db, make_job, library):
             busy_playlist, finished_child, busy_child)
     flags = [stored(db, row.id).cancel_requested for row in rows]
     assert flags == [True, False, False, False, True, False, True]
-    assert 'Cancel requested for 2 item(s).' in page.text
+    assert 'Cancelling 2 downloads.' in page.text
 
     worker.retry_failed_jobs()
 
@@ -612,7 +612,7 @@ def test_cancel_all_leaves_finished_playlist_alone(client, db, make_job):
     row = stored(db, lagging.id)
     assert (row.status, row.cancel_requested) == ('queued', False)
     assert stored(db, running.id).cancel_requested is True
-    assert 'Cancel requested for 1 active job(s).' in page.text
+    assert 'Cancelling 1 download.' in page.text
 
 
 # A stale cancel flag on a playlist that has finished does not turn it cancelled when its videos
@@ -802,7 +802,7 @@ def test_redownload_leaves_rows_the_worker_took_up(client, empty_db, db, make_jo
     page = with_worker_taking_up(empty_db, first.id, lambda: client.post('/history/redownload-all'))
 
     assert statuses(db, first, second) == ['metadata', 'redownload']
-    assert 'Refreshing the details of 1 history entry. 1 still in progress' in page.text
+    assert 'Refreshing the details of 1 download. 1 still in progress' in page.text
 
 
 # Cancelling a playlist stored as failed while some of its videos run again on their own cancels

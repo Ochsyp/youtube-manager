@@ -81,14 +81,6 @@
         return true;
     };
 
-    // Extract log content from HTML fragment
-    LogDisplay.extractLogContent = function(html) {
-        const tempDiv = document.createElement('div');
-        tempDiv.innerHTML = html;
-        const logOutput = tempDiv.querySelector('.log-output');
-        return logOutput ? logOutput.textContent : null;
-    };
-
     // Capture current scroll position before content update to preserve manual scroll location
     LogDisplay.captureScrollPosition = function() {
         const element = document.querySelector('.log-output');

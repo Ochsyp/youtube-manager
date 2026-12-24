@@ -29,9 +29,9 @@ TERMINAL_STATUSES = ('completed', 'failed', 'cancelled', 'deleted')
 
 # Recorded by a subscription's first scan when backfill_existing is off: marks a video as known,
 # without queuing it, so a later scan cannot take it for new. Queued only on request: a first scan
-# with backfill_existing on ("Download existing now"), a playlist or channel download that adopts
-# the row, its URL pasted into the start page, or Refresh details on it or on its playlist or channel. Never
-# set on a parent; a parent left in flight with only such children fails (settle_parent).
+# with backfill_existing on ("Get older videos now"), a playlist or channel download that adopts
+# the row, its URL pasted into the start page, or Refresh details on it or on its playlist or
+# channel. Never set on a parent; a parent left in flight with only such children fails (settle_parent).
 SKIPPED_STATUS = 'skipped'
 
 # Statuses the worker will pick up from the queue and act on.
@@ -81,6 +81,10 @@ RESET_PROGRESS_ON_STATUSES = frozenset({'queued', 'failed', 'cancelled'})
 # the worker, so that the job page can show the count out of it.
 MAX_AUTO_RETRIES = 8
 
+# How often the worker checks the subscriptions, at the earliest: a check waits for a running
+# download. Here because the Subscriptions page says it too.
+SUBSCRIPTION_CHECK_INTERVAL_SECONDS = 1800
+
 # Raw statuses a job can be caught in if the worker dies mid-flight, recovered once at startup.
 # 'downloading' is not in WORKER_PICKUP_STATUSES, so without this a job stuck there is never
 # retried; the other two are pickable already but are normalized to clear stale bookkeeping.
@@ -106,10 +110,11 @@ def is_parent_request(job) -> bool:
     return job.request_type in PARENT_REQUEST_TYPES
 
 
-# A job's children as a plain list. Download.children is lazy='selectin', so it comes back
-# already populated and reading it here costs no extra query.
+# A job's children as a plain list, none for a single video. Download.children is lazy='selectin',
+# so a playlist's or channel's comes back already populated. A video of one is loaded without its
+# own, which it never has, and asking for them would fail once the session is closed.
 def child_jobs(job) -> list:
-    return list(getattr(job, 'children', None) or [])
+    return list(job.children or []) if is_parent_request(job) else []
 
 
 # =======================================================
@@ -421,10 +426,10 @@ def format_children_summary(job) -> Optional[str]:
 
 
 # =======================================================
-#                   THE START PAGE'S WORDS
+#                      THE PAGES' WORDS
 # =======================================================
-# What the start page tells about a job beyond its status: the group it stands in, why it stopped
-# in plain words, and when the worker tries it again. Read-only, like the status above.
+# What the pages tell about a job beyond its status: the group it stands in, why it stopped in
+# plain words, and when the worker tries it again. Read-only, like the status above.
 
 # yt-dlp's error for an address it can never download, alone or after the warnings of a lookup.
 # The worker never retries such a job by itself, and next_try() promises none.
@@ -480,9 +485,14 @@ def video_position(job) -> Optional[tuple[int, int]]:
     video = running_video(job)
     if video is None or video is job:
         return None
-    videos = [child for child in child_jobs(job) if child.status != SKIPPED_STATUS]
-    videos.sort(key=lambda v: (v.playlist_index is None, v.playlist_index or 0, v.id or 0))
+    videos = [child for child in ordered_videos(job) if child.status != SKIPPED_STATUS]
     return videos.index(video) + 1, len(videos)
+
+
+# The videos of a playlist or channel by their number in it, those without one last.
+def ordered_videos(job) -> list:
+    return sorted(
+        child_jobs(job), key=lambda v: (v.playlist_index is None, v.playlist_index or 0, v.id or 0))
 
 
 # A stored error in one plain sentence. Only its ERROR lines decide when it has any, since a

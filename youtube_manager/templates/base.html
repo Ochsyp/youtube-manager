@@ -1,8 +1,7 @@
 {# Base layout every page extends: the head with partials/nav.html, the message the last action left,
    and the notice for a lost connection. The style and the shared script are /static files. Children
-   fill `title`, `content` and, for a page without tables, `main_class`, and must put everything
-   inside a block -- output placed outside one is emitted ahead of the doctype below, which drops
-   the browser into quirks mode. #}
+   fill `title` and `content`, and must put everything inside a block -- output placed outside one
+   is emitted ahead of the doctype below, which drops the browser into quirks mode. #}
 
 <!DOCTYPE html>
 <html lang="en">
@@ -29,7 +28,7 @@
     <a class="skip" href="#main">Skip to the content</a>
     {% include "partials/nav.html" %}
 
-    <main id="main" class="{% block main_class %}wide{% endblock %}">
+    <main id="main">
         {# app.render_template sets `flash` when the last action left a message and clears the cookie
            as it renders, so the message appears exactly once. It stays until closed. #}
         {% block flash %}

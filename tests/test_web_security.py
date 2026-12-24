@@ -272,8 +272,8 @@ def test_js_values_rendered_with_tojson(client, make_job):
         form['onsubmit'] for form in parser.forms if form.get('action') == '/history/redownload-all'
     ]
     assert onsubmit == [
-        'return confirm("Refresh the details of all 1 history entry across every page, '
-        'including every child video?");'
+        'return confirm("Refresh the details of 1 download, on every page of the history '
+        'and with every video of a playlist?");'
     ]
 
     # A value that would end the string, the attribute or the script comes out escaped.

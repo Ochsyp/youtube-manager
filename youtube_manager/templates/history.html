@@ -1,54 +1,92 @@
 {% extends "base.html" %}
 
 {# History page (GET /history): completed, failed and cancelled jobs, one page at a time. Requires
-   `jobs` (this page's slice only), `total` (every entry, all pages), `page`, `page_count`, and
-   `return_to`, which the route builds as "/history?page=N", so a bulk action keeps its page. #}
+   `jobs` (this page's slice only, always top-level rows), `total` (every entry, all pages), `page`,
+   `page_count`, and `return_to`, which the route builds as "/history?page=N", so a bulk action
+   keeps its page. Nothing here polls. #}
+
+{% import "partials/job_actions.html" as actions %}
 
 {% block title %}History{% endblock %}
 
 {% block content %}
-<div class="section-header">
-    <h1>Download History</h1>
-
-    <div class="button-group">
-        {# Bulk action: hand every finished entry back to the worker to refresh its metadata/NFO
-           (or, for the rare entry with no file at all, to actually download it). It acts on all
-           `total` entries, not just this page, so the confirm has to say so. "all-action" makes
-           updateBulkActionButtons() (app.js) hide it once any row checkbox is checked. #}
-        {% if jobs %}
-            {# The prompt is built out here and rendered with tojson into a single-quoted attribute:
-               tojson double-quotes the JS string and escapes ' and HTML characters, so nothing in
-               the text can end the string or the attribute. #}
-            {% set entry_word = 'entry' if total == 1 else 'entries' %}
-            {% set confirm_text = 'Refresh the details of all ' ~ total ~ ' history ' ~ entry_word
-                                  ~ ' across every page, including every child video?' %}
-            <form action="/history/redownload-all" method="post" class="all-action"
-                  onsubmit='return confirm({{ confirm_text | tojson }});'>
-                <button>Refresh details of all</button>
-            </form>
-        {% endif %}
-        {# Marks failed and cancelled downloads completed when their file turns out to be on disk
-           already; it walks the library, so it is a button rather than something a page does. #}
-        <form action="/admin/sweep_existing" method="post" class="all-action">
-            <button>Check the library for finished files</button>
-        </form>
-        {% include "partials/bulk_action_buttons.html" %}
+{% include "partials/bulk_form.html" %}
+<div class="selectable">
+    <div class="page-title">
+        <h1>{{ '{:,} past download{}'.format(total, '' if total == 1 else 's') if jobs else 'History' }}</h1>
+        <div class="actions">
+            {% call actions.menu('history-menu', 'More actions for the history') %}
+                {% if jobs %}
+                    <button type="button" class="start-selecting" onclick="setSelecting(true)">Select several</button>
+                    {# Hands every entry back to the worker, on all pages and not just this one, so the
+                       question says so. It is built here and rendered with tojson into a
+                       single-quoted attribute: tojson double-quotes the string and escapes ' and
+                       HTML characters, so nothing in it can end the string or the attribute. #}
+                    {% set question = 'Refresh the details of {:,} download{}, on every page of the history and with every video of a playlist?'.format(
+                       total, '' if total == 1 else 's') %}
+                    <form action="/history/redownload-all" method="post"
+                          onsubmit='return confirm({{ question | tojson }});'>
+                        <button>Refresh details of all {{ '{:,}'.format(total) }}</button>
+                    </form>
+                {% endif %}
+                {# Marks failed and cancelled downloads completed when their file turns out to be on disk
+                   already; it walks the library, so it is a button rather than something a page does. #}
+                <form action="/admin/sweep_existing" method="post">
+                    <button>Check the library for finished files</button>
+                </form>
+            {% endcall %}
+        </div>
     </div>
+
+    {% if jobs %}
+        <ul class="rows">
+            {% for job in jobs %}
+                {% set status = compute_effective_status(job) %}
+                {% set again = next_try(job) if status == 'failed' else none %}
+                <li class="past">
+                    {{ actions.pick(job) }}
+                    <div class="text">
+                        <a href="/job/{{ job.id }}">{{ actions.job_name(job) }}</a>
+                        {% set what = [actions.origin(job) | trim | trim('·') | trim, format_children_summary(job) if status != 'failed'] | select | join(' · ') %}
+                        {% if what %}<p>{{ what }}</p>{% endif %}
+                        {% if status == 'failed' %}
+                            <p class="why">{{ stopped_reason(job) }}</p>
+                            {% if again %}<p>{{ actions.next_try_words(again) }}</p>{% endif %}
+                        {% endif %}
+                    </div>
+                    {# When it finished, or for one that did not, when it last changed. The word is
+                       shown where the time stands under the text, on a phone. #}
+                    <p class="when">
+                        {%- if status == 'cancelled' %}Cancelled
+                        {%- else %}<span class="visually-hidden">{{ 'Failed' if status == 'failed' else 'Finished' }}</span>{% endif %}
+                        {{ actions.moment((job.completed_at if status == 'completed') or job.updated_at) }}</p>
+                    <div class="actions">
+                        {% call actions.menu('job-%d-menu' | format(job.id), 'More actions for ' ~ actions.job_name(job)) %}
+                            {{ actions.retry(job) }}
+                            {{ actions.refresh_details(job) }}
+                            {{ actions.remove(job) }}
+                        {% endcall %}
+                    </div>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <section class="empty">
+            <h2>Nothing has finished yet</h2>
+            <p>Finished, failed and cancelled downloads are kept here. <a href="/">Start one</a> on the first page.</p>
+        </section>
+    {% endif %}
 </div>
+{% with select_all = 'Select this page' if page_count > 1 else 'Select all' %}
+    {% include "partials/bulk_bar.html" %}
+{% endwith %}
 
-{% include "partials/downloads_table.html" %}
-
+{# A selection cannot span pages: each link is a plain reload. #}
 {% if page_count > 1 %}
-    {# Checkboxes and the bulk form live inside one page's table, so a selection cannot span
-       pages -- each link is a plain reload rather than anything that merges rows. #}
-    <div class="form-row">
-        {% if page > 1 %}
-            <a class="button" href="/history?page={{ page - 1 }}">Previous</a>
-        {% endif %}
-        <span>Page {{ page }} of {{ page_count }} ({{ total }} entries)</span>
-        {% if page < page_count %}
-            <a class="button" href="/history?page={{ page + 1 }}">Next</a>
-        {% endif %}
-    </div>
+    <nav class="pager" aria-label="Pages of the history">
+        <span>Page {{ page }} of {{ page_count }}</span>
+        {% if page > 1 %}<a class="button" href="/history?page={{ page - 1 }}">Newer</a>{% endif %}
+        {% if page < page_count %}<a class="button" href="/history?page={{ page + 1 }}">Older</a>{% endif %}
+    </nav>
 {% endif %}
 {% endblock %}

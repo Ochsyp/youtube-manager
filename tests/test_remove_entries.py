@@ -103,7 +103,7 @@ def test_bulk_delete_counts_files_and_entries_apart(client, db, make_job, librar
         '/bulk/delete', data={'job_ids': [filed.id, failed.id, running.id], 'return_to': '/'})
 
     assert ('Deleted 1 file(s); removed 1 without a file from the list; '
-            '1 still in progress were left alone.') in response.text
+            '1 still in progress was left alone.') in response.text
     assert not media.exists()
     assert [stored(db, job.id).status for job in (filed, failed, running)] == [
         'deleted', 'deleted', 'downloading']

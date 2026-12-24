@@ -417,8 +417,7 @@ def test_messages_know_a_refusal(client, make_job):
         'url': f'https://youtu.be/{VIDEO_ID}', 'request_type': 'video'}).text
     assert re.search(r'id="flash-message" class="notice"[^>]*>', good)
 
-    bad = client.post('/subscriptions/add', data={
-        'url': 'https://example.com/', 'subscription_type': 'channel'}).text
+    bad = client.post('/subscriptions/999/toggle-enabled').text
     assert re.search(r'id="flash-message" class="notice refused"[^>]*>', bad)
 
 

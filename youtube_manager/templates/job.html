@@ -4,12 +4,14 @@
    a missing id rather than rendering, so it is never None here or in the partials -- plus
    `job_last_update` as the polling baseline and `job_log` for partials/job_content.html. #}
 
-{% block title %}{{ job.title or 'Job %d' | format(job.id) }}{% endblock %}
+{% block title %}{{ job.title or 'Download %d' | format(job.id) }}{% endblock %}
 
 {% block content %}
 
-{# Replaced wholesale by refreshJobSection() below, from /api/job/<id>/section. #}
-<div id="job-content">
+{# Replaced wholesale by refreshJobSection() below, from /api/job/<id>/section; tabindex lets app.js
+   put the keyboard here when the button it was on is gone. #}
+<p id="news" class="visually-hidden" role="status"></p>
+<div id="job-content" tabindex="-1">
     {% include "partials/job_content.html" %}
 </div>
 
@@ -25,43 +27,22 @@
     const jobId = {{ job.id | tojson }};
     const logState = LogDisplay.createState();
 
-    async function refreshJobSection(data) {
-        try {
-            // Captured before the swap, restored after: replacing the container resets the log
-            // box's scroll, which would yank the page away from whatever the user was reading.
-            const scrollPosition = LogDisplay.captureScrollPosition();
+    async function refreshJobSection() {
+        // Captured before the swap, restored after: replacing the container resets the log box's
+        // scroll, which would yank the reader away from the lines they are at.
+        const scrollPosition = LogDisplay.captureScrollPosition();
 
-            const response = await fetch(
-                `/api/job/${jobId}/section`, { cache: 'no-store', signal: timeLimit(10000) });
-            if (!response.ok) return false;
+        const response = await fetch(
+            `/api/job/${jobId}/section`, { cache: 'no-store', signal: timeLimit(10000) });
+        if (!response.ok) return false;
 
-            // The response is HTML, not JSON, so we can't use response.json() here.
-            const html = await response.text();
-            const container = document.getElementById('job-content');
-            if (!container) return;
+        const container = document.getElementById('job-content');
+        if (!swapSection(container, await response.text())) return true;
 
-            // The swap also replaces the boxes a wide table scrolls in, which go back to where
-            // the reader had them.
-            const boxes = () => [...container.querySelectorAll('.scroll')];
-            const scrolled = boxes().map((box) => box.scrollLeft);
-            container.innerHTML = html;
-            boxes().forEach((box, index) => { box.scrollLeft = scrolled[index] || 0; });
-
-            showLocalTimes(container);
-
-            // The old log element went with the swap, so its scroll listener has to be rebound.
-            LogDisplay.initialize(logState);
-            LogDisplay.restoreScrollPosition(logState, scrollPosition);
-
-            // The new log content is in the new HTML, so we have to extract it and update the log display.
-            const newLogContent = LogDisplay.extractLogContent(html);
-            if (newLogContent) {
-                LogDisplay.updateContent(logState, newLogContent);
-            }
-        } catch (error) {
-            console.warn('Job refresh failed:', error);
-            return false;
-        }
+        // The old log box went with the swap, so its scroll listener has to be rebound.
+        LogDisplay.initialize(logState);
+        LogDisplay.restoreScrollPosition(logState, scrollPosition);
+        return true;
     }
 
     // Start polling for job changes once the page is fully loaded. The PollingManager will call
@@ -71,7 +52,7 @@
     window.addEventListener('load', () => {
         LogDisplay.initialize(logState);
 
-        // PollingManager and showLocalTimes are defined in static/app.js, like timeLimit.
+        // PollingManager, swapSection and timeLimit are defined in static/app.js.
         const jobPoller = new PollingManager(
             `/api/job/${jobId}`,
             jobPollInterval,

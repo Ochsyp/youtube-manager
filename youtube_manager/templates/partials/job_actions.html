@@ -1,8 +1,8 @@
-{# The one place that decides which actions a job offers, so a row in a list and the job's own page
-   can never disagree about what is available. Imported as `actions`. Each action has its own macro,
-   which renders nothing when the action does not apply; job_actions() puts them side by side. The
-   macros read no page context; the status helpers and sets they use are app.py globals. The ids
-   let app.js give the keyboard its place back after a refresh. #}
+{# What every page says and offers about a job, in one place, so a row in a list and the job's own
+   page can never disagree. Imported as `actions`. Each action has its own macro, which renders
+   nothing when the action does not apply. The macros read no page context; the helpers they use are
+   app.py globals from jobstate, so the pages and the worker describe a job alike. The ids let
+   app.js give the keyboard its place back after a refresh. #}
 
 {# What the pages call a job: its title, or its address until the worker has looked the title up. #}
 {% macro job_name(job) -%}
@@ -12,6 +12,27 @@
 {# A stored time. app.js shows it in the device's own time zone. #}
 {% macro moment(value) -%}
     <time datetime="{{ value | isotime }}">{{ value | utc_text }}</time>
+{%- endmacro %}
+
+{# Its channel and what kind of request it is, before what the caller has to say. #}
+{% macro origin(job) -%}
+    {% if job.channel and job.channel.name and job.channel.name != job.title %}{{ job.channel.name }} · {% endif -%}
+    {% if job.request_type == 'channel' %}Whole channel · {% elif job.request_type == 'playlist' %}Playlist · {% endif -%}
+{%- endmacro %}
+
+{# What the worker does with a job that waits, by its effective status. #}
+{% macro waiting_words(status) -%}
+    {% if status in ('cancelling', 'cancel requested') %}Stopping
+    {%- elif status == 'metadata' %}Looking up the details
+    {%- elif status == 'expanding' %}Listing its videos
+    {%- else %}Waiting{% endif %}
+{%- endmacro %}
+
+{# When a job that failed is tried again; `again` is jobstate.next_try() of it. #}
+{% macro next_try_words(again) -%}
+    {% if again %}Tries again {% if again.at %}after {{ moment(again.at) }}{% else %}soon{% endif %}
+        {%- if again.number %}, try&nbsp;{{ again.number }}&nbsp;of&nbsp;{{ MAX_AUTO_RETRIES }}{% endif %}
+    {%- else %}It is not tried again by itself.{% endif %}
 {%- endmacro %}
 
 {# The row's checkbox for the bulk actions, which belong to #bulk-form. The data-* attributes say
@@ -38,21 +59,20 @@
 
 {# Retry, when it would reset something: a job that failed or was cancelled, or a playlist or
    channel with a video that did, even while another video runs. See jobstate.is_retriable. #}
-{% macro retry(job, label='Retry') %}
+{% macro retry(job, label='Retry', class='') %}
     {% if is_retriable(job) %}
         <form action="/retry/{{ job.id }}" method="post">
-            <button id="job-{{ job.id }}-retry">{{ label }}</button>
+            <button id="job-{{ job.id }}-retry"{% if class %} class="{{ class }}"{% endif %}>{{ label }}</button>
         </form>
     {% endif %}
 {% endmacro %}
 
 {# Fetches the details again and rewrites the NFO, keeping a video file already on disk (see
-   worker.redownload_or_rename). Not while the job is in progress, when the route refuses it. A
-   video of a playlist has no children, and as a row of its parent's page none are loaded to ask. #}
+   worker.redownload_or_rename). Not while the job is in progress, when the route refuses it. #}
 {% macro refresh_details(job) %}
     {% if not is_in_progress(job) %}
         <form action="/job/{{ job.id }}/redownload" method="post">
-            <button id="job-{{ job.id }}-refresh">{{ 'Refresh details of all videos' if not job.parent_id and job.children else 'Refresh details' }}</button>
+            <button id="job-{{ job.id }}-refresh">{{ 'Refresh details of all videos' if ordered_videos(job) else 'Refresh details' }}</button>
         </form>
     {% endif %}
 {% endmacro %}
@@ -79,15 +99,61 @@
     </details>
 {% endmacro %}
 
-{% macro job_actions(job, show_view_log=True, show_view_parent=True) %}
-    <div class="job-actions">
-        {{ cancel(job) }}
-        {{ retry(job) }}
-        {% if show_view_log %}<a class="button" href="/job/{{ job.id }}/log">View log</a>{% endif %}
-        {% if show_view_parent and job.parent %}
-            <a class="button" href="/job/{{ job.parent.id }}">View parent job</a>
-        {% endif %}
-        {{ refresh_details(job) }}
-        {{ remove(job) }}
-    </div>
+{# The checkbox of a row, shown while selecting several. The label makes a target a thumb can hit. #}
+{% macro pick(job) %}<label class="pick">{{ row_checkbox(job) }}</label>{% endmacro %}
+
+{# What a job in progress offers besides Cancel: retrying the videos that failed meanwhile. #}
+{% macro progress_menu(job) %}
+    {% if is_retriable(job) %}
+        {% call menu('job-%d-menu' | format(job.id), 'More actions for ' ~ job_name(job)) %}
+            {{ retry(job, 'Retry the failed videos') }}
+        {% endcall %}
+    {% endif %}
+{% endmacro %}
+
+{# The running download, large. On the start page it carries the video's name and its checkbox; on
+   the download's own page, with `own_page`, the name is the heading above it. #}
+{% macro running_panel(job, own_page=false) %}
+    {% set video = running_video(job) %}
+    {% set percent = parse_progress_value(video.progress) %}
+    {% set place = video_position(job) %}
+    {% set channel = job.channel.name if job.channel and job.channel.name and job.channel.name != job.title else none %}
+    <section class="now" aria-label="Downloading now" data-job="{{ job.id }}" data-group="running">
+        {% if percent is not none %}<p class="percent"><span>{{ percent | int }}</span>%</p>{% endif %}
+        <div class="what">
+            {% if own_page %}
+                <h2>Downloading</h2>
+                {% if place %}
+                    <p>Video {{ place[0] }} of {{ place[1] }}: <a id="job-{{ job.id }}-now" href="/job/{{ video.id }}">{{ job_name(video) }}</a></p>
+                {% elif video.auto_retry_attempts %}
+                    <p>Automatic try {{ video.auto_retry_attempts }} of {{ MAX_AUTO_RETRIES }}</p>
+                {% endif %}
+            {% else %}
+                <h2><a id="job-{{ job.id }}-open" href="/job/{{ video.id }}">{{ job_name(video) }}</a></h2>
+                {% if place %}
+                    <p>Video {{ place[0] }} of {{ place[1] }} in <a id="job-{{ job.id }}-list" href="/job/{{ job.id }}">{{ job_name(job) }}</a>
+                        {%- if channel %}, {{ channel }}{% endif %}</p>
+                {% elif channel %}
+                    <p>{{ channel }}</p>
+                {% endif %}
+            {% endif %}
+        </div>
+        <div class="bar" role="progressbar" aria-label="{{ job_name(video) }}" aria-valuemin="0" aria-valuemax="100"
+             {%- if percent is not none %} aria-valuenow="{{ percent | int }}"{% endif %}>
+            <i style="width: {{ percent or 0 }}%"></i>
+        </div>
+        <p class="facts">
+            {% if job.cancel_requested or video.cancel_requested %}<strong>Stopping</strong>
+            {% elif percent is none %}<strong>Starting</strong>
+            {% elif display_speed(video.speed) %}<strong>{{ display_speed(video.speed) }}</strong>{% endif %}
+            {% set videos = summarize_children(job) %}
+            {% if videos %}
+                <span>{{ videos.completed }} done</span>
+                {% if videos.failed %}<span>{{ videos.failed }} failed</span>{% endif %}
+                {% if videos.active > 1 %}<span>{{ videos.active - 1 }} waiting</span>{% endif %}
+            {% endif %}
+        </p>
+        <div class="actions">{{ cancel(job) }}{{ progress_menu(job) }}</div>
+        {% if not own_page %}{{ pick(job) }}{% endif %}
+    </section>
 {% endmacro %}
