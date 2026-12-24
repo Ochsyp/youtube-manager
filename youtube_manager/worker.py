@@ -43,6 +43,7 @@ from youtube_manager.database import (
 )
 from youtube_manager.jobstate import (
     ACTIVE_STATUS_SET,
+    CHECK_PROBLEM_OTHER,
     MAX_AUTO_RETRIES,
     PARENT_REQUEST_TYPES,
     RESET_PROGRESS_ON_STATUSES,
@@ -53,6 +54,7 @@ from youtube_manager.jobstate import (
     UNSUPPORTED_URL_ERROR,
     WORKER_PICKUP_STATUSES,
     apply_status_update_to_hierarchy,
+    check_problem,
     child_jobs,
     compute_parent_progress,
     compute_parent_speed,
@@ -493,8 +495,9 @@ def get_or_create_playlist(db, youtube_id: str, title: Optional[str], channel: O
 
 # Resolve and store a subscription's channel/playlist id, which the web process leaves NULL.
 # Flushes without committing: the caller must commit before any further network call, or the SQLite
-# write lock is held across it. It rolls back on False, which record_subscription_failure() counts.
-def resolve_subscription_target(db, subscription: Subscription) -> bool:
+# write lock is held across it. Returns None once stored; else the failure is logged and counted, the
+# caller must roll back, and the word returned is its jobstate.check_problem.
+def resolve_subscription_target(db, subscription: Subscription) -> Optional[str]:
     command = [
         'yt-dlp', '--dump-single-json', '--skip-download',
         *ytdlp_common_args(),
@@ -502,15 +505,21 @@ def resolve_subscription_target(db, subscription: Subscription) -> bool:
     ]
     try:
         result = run_command(command)
-    except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as exc:
+    except subprocess.TimeoutExpired as exc:
         record_subscription_failure(subscription.id, f'failed to resolve channel/playlist: {exc}')
-        return False
+        return CHECK_PROBLEM_OTHER
+    except subprocess.CalledProcessError as exc:
+        # yt-dlp's own message, since str(exc) holds only the command and its exit status.
+        error = relay_ytdlp_warnings(exc.stderr)
+        detail = ' '.join(error.split())[:500] or str(exc)
+        record_subscription_failure(subscription.id, f'failed to resolve channel/playlist: {detail}')
+        return check_problem(error)
 
     try:
         metadata = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
         record_subscription_failure(subscription.id, f'could not parse channel/playlist metadata: {exc}')
-        return False
+        return CHECK_PROBLEM_OTHER
 
     fields = extract_metadata_fields(metadata)
 
@@ -534,17 +543,17 @@ def resolve_subscription_target(db, subscription: Subscription) -> bool:
         playlist_id = fields['id'] or fields['playlist_id']
         if not playlist_id:
             record_subscription_failure(subscription.id, 'playlist metadata had no id')
-            return False
+            return CHECK_PROBLEM_OTHER
         playlist = get_or_create_playlist(db, playlist_id, fields['title'] or fields['playlist_title'], channel=channel)
         subscription.playlist_id = playlist.id
     elif not channel_id:
         record_subscription_failure(subscription.id, 'channel metadata had no id')
-        return False
+        return CHECK_PROBLEM_OTHER
 
     # Flushed, not committed: check_subscriptions commits it before the scan.
     db.flush()
     log(f'Subscription {subscription.id}: resolved channel_id={subscription.channel_id} playlist_id={subscription.playlist_id}')
-    return True
+    return None
 
 
 # =======================================================
@@ -2146,6 +2155,23 @@ def clear_subscription_failures(subscription_id: int) -> None:
     _subscription_failures.pop(subscription_id, None)
 
 
+# Store why the last check of a subscription failed, a jobstate.check_problem word, or None after one
+# that worked. It commits on its own, so the caller holds no write transaction. One that was deleted
+# or switched off meanwhile keeps what it has; `url` tells a new one that got the freed id. A write
+# that fails only logs: the next check tries again.
+def store_check_problem(subscription_id: int, url: str, problem: Optional[str]) -> None:
+    try:
+        with Session() as db:
+            db.query(Subscription).filter(
+                Subscription.id == subscription_id,
+                Subscription.url == url,
+                Subscription.enabled.is_(True),
+            ).update({Subscription.check_problem: problem}, synchronize_session=False)
+            db.commit()
+    except Exception as exc:
+        warn(f'Subscription {subscription_id}: could not store the result of its check: {exc}')
+
+
 # How many newest uploads a channel check reads after its baseline, via --playlist-items (per kind
 # when read through the channel URL). A first scan and every playlist scan read the whole listing.
 PERIODIC_CHANNEL_SCAN_LIMIT = 50
@@ -2194,11 +2220,12 @@ def is_channel_root_url(url: str) -> bool:
 
 
 # Scan what `subscription` watches: a resolved channel root URL through its uploads playlist, else
-# through its own URL kind by kind; anything else through its own URL. Returns (ids, error, URL
-# read); when both scans fail, the error names both reasons so the check counts one failure.
+# through its own URL kind by kind; anything else through its own URL. Returns (ids, error, URL read,
+# uploads error). The last is set only when both scans failed: `error` is then of the subscription's
+# own URL, which alone says what is wrong, as a channel without uploads has no uploads playlist.
 def scan_subscription(
     db, subscription: Subscription, playlist_items: Optional[str] = None,
-) -> tuple[list[str], Optional[str], str]:
+) -> tuple[list[str], Optional[str], str, Optional[str]]:
     uploads_url = None
     if (
         subscription.subscription_type == 'channel'
@@ -2209,17 +2236,17 @@ def scan_subscription(
         uploads_url = uploads_playlist_url(channel.youtube_id if channel else None)
     if uploads_url is None:
         video_ids, error = scan_video_ids(subscription.url, playlist_items)
-        return video_ids, error, subscription.url
+        return video_ids, error, subscription.url, None
 
     video_ids, error = scan_video_ids(uploads_url, playlist_items)
     if not error:
         _uploads_playlist_fallbacks.discard(subscription.id)
-        return video_ids, None, uploads_url
+        return video_ids, None, uploads_url, None
 
     uploads_error = ' '.join(error.split())[:500]
     video_ids, error = scan_video_ids(subscription.url, playlist_items)
     if error:
-        return [], f'{error} (uploads playlist: {uploads_error})', subscription.url
+        return [], error, subscription.url, uploads_error
     message = (
         f'Subscription {subscription.id}: scanning its uploads playlist failed, so its URL was '
         f'scanned instead: {uploads_error}'
@@ -2231,11 +2258,12 @@ def scan_subscription(
         warn(message)
     else:
         log(message)
-    return video_ids, None, subscription.url
+    return video_ids, None, subscription.url, None
 
 
 # Scan every enabled subscription for new videos. A successful scan stamps last_checked with its
-# rows, if the row is unchanged since read; a failure goes to record_subscription_failure().
+# rows, if the row is unchanged since read; a failure goes to record_subscription_failure() and, as
+# one word for the Subscriptions page, to store_check_problem().
 # No yt-dlp call runs in a write transaction.
 def check_subscriptions() -> None:
     log('Checking subscriptions')
@@ -2256,17 +2284,21 @@ def check_subscriptions() -> None:
             # Each subscription costs at least one yt-dlp call, so a long list keeps the main loop
             # -- and its heartbeat -- waiting for minutes at a time, and a stop waits for none.
             checkpoint()
+            url = None
             try:
                 subscription = db.get(Subscription, subscription_id)
                 # Deleted or disabled since the run began.
                 if subscription is None or not subscription.enabled:
                     continue
+                url = subscription.url
 
                 # Resolved every scan until it succeeds, and committed at once: a write lock held
                 # across the scan fails the web app's writes with 'database is locked'.
                 if subscription.channel_id is None and subscription.playlist_id is None:
-                    if not resolve_subscription_target(db, subscription):
+                    problem = resolve_subscription_target(db, subscription)
+                    if problem:
                         db.rollback()
+                        store_check_problem(subscription_id, url, problem)
                         continue
                     db.commit()
 
@@ -2278,7 +2310,8 @@ def check_subscriptions() -> None:
                 # baseline or a backfill) and a playlist read the whole listing.
                 limited = subscription.subscription_type == 'channel' and not is_first_scan
                 playlist_items = f'1:{PERIODIC_CHANNEL_SCAN_LIMIT}' if limited else None
-                video_ids, error, scan_url = scan_subscription(db, subscription, playlist_items)
+                video_ids, error, scan_url, uploads_error = scan_subscription(
+                    db, subscription, playlist_items)
                 # A window full of new ids may have missed older new uploads, so it triggers a read
                 # of the whole listing (per-kind windows are unlabelled in the output). The baseline
                 # holds everything older, so whatever the full listing has unrecorded is new too.
@@ -2307,7 +2340,10 @@ def check_subscriptions() -> None:
                 # A failed scan is no check: last_checked stays as it was, so a first scan that
                 # fails leaves the baseline to the next check instead of recording none.
                 if error:
-                    record_subscription_failure(subscription.id, f'scan failed: {error}')
+                    detail = f' (uploads playlist: {uploads_error})' if uploads_error else ''
+                    record_subscription_failure(subscription.id, f'scan failed: {error}{detail}')
+                    db.rollback()
+                    store_check_problem(subscription_id, url, check_problem(error))
                     continue
                 clear_subscription_failures(subscription.id)
 
@@ -2337,10 +2373,14 @@ def check_subscriptions() -> None:
                         unchanged_last_checked,
                         Subscription.backfill_existing == backfill_existing,
                     )
-                    .update({Subscription.last_checked: utcnow()}, synchronize_session=False)
+                    .update(
+                        {Subscription.last_checked: utcnow(), Subscription.check_problem: None},
+                        synchronize_session=False,
+                    )
                 )
                 if not stamped:
                     db.rollback()
+                    store_check_problem(subscription_id, url, None)
                     # The captured id: the rollback expired the row, which may be gone.
                     log(
                         f'Subscription {subscription_id} changed during its check; '
@@ -2354,6 +2394,8 @@ def check_subscriptions() -> None:
                 # still to come in this run.
                 db.rollback()
                 log_error(f'Subscription {subscription_id} check failed', exc)
+                if url:
+                    store_check_problem(subscription_id, url, CHECK_PROBLEM_OTHER)
 
 
 # =======================================================

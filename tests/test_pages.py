@@ -63,6 +63,11 @@ def actions(page: str) -> set[str]:
 #                      SUBSCRIPTIONS
 # =======================================================
 
+GONE = 'YouTube does not find this channel. It was deleted, or its address has changed.'
+LIMITED = 'YouTube limits requests right now. This often passes by itself.'
+WAITS = 'A check waits for a running download.'
+
+
 # Each state in words: checked, still to come, no answer for hours, asked for its older videos, and
 # off. Only one that is overdue is marked as a problem.
 @pytest.mark.parametrize(('name', 'fields', 'text', 'problem'), [
@@ -85,8 +90,78 @@ def test_subscription_states(client, db, name, fields, text, problem):
 
     assert text in visible(page)
     assert ('class="why"' in page) == problem
-    # Where to look is said once, and only when something needs a look.
-    assert ("the worker's log says why" in visible(page)) == problem
+    # Why a check can be late is said once, and only when one is late without a reason of its own. The
+    # page never sends anyone to the log for a check that did not fail.
+    assert (WAITS in visible(page)) == problem
+    assert "worker's log" not in page
+
+
+# The reason of a failed check: gone and private show at once, another problem only when no check has
+# worked for two hours, or at once when there is no last check to count from. Off shows none.
+@pytest.mark.parametrize(('name', 'fields', 'shown', 'hidden'), [
+    ('Known', {'check_problem': 'gone', 'last_checked': timedelta(minutes=40)},
+     r'No successful check since [^.]*\. ' + re.escape(GONE), 'Checked'),
+    (None, {'check_problem': 'gone'}, r'The last check failed\. ' + re.escape(GONE), 'still to come'),
+    ('List', {'check_problem': 'gone', 'kind': 'playlist'},
+     r'The last check failed\. YouTube does not find this playlist\. It was deleted or made private\.',
+     'channel'),
+    ('List', {'check_problem': 'private', 'kind': 'playlist', 'last_checked': timedelta(minutes=40)},
+     r'No successful check since [^.]*\. This playlist is private\.', 'Checked'),
+    ('Known', {'check_problem': 'limited', 'last_checked': timedelta(minutes=40)}, 'Checked ', LIMITED),
+    (None, {'check_problem': 'limited'}, 'No successful check yet · Older videos too', LIMITED),
+    ('Known', {'check_problem': 'limited', 'last_checked': timedelta(hours=3)},
+     r'No successful check since [^.]*\. ' + re.escape(LIMITED), 'Checked'),
+    (None, {'check_problem': 'offline', 'created_at': timedelta(hours=3)},
+     r'No successful check yet, added [^.]*\. The worker had no connection to YouTube\.', LIMITED),
+    ('Known', {'check_problem': 'limited'}, 'Older videos come with the next check', LIMITED),
+    ('Known', {'check_problem': 'limited', 'backfill_existing': False},
+     'No successful check yet · New videos only', LIMITED),
+    ('Known', {'check_problem': 'limited', 'created_at': timedelta(hours=3)},
+     r'The last check failed\. ' + re.escape(LIMITED) + ' Older videos come with the next check',
+     'still to come'),
+    ('Known', {'check_problem': 'other', 'last_checked': timedelta(hours=3)},
+     r"No successful check since [^.]*\. The worker's log says why\.", LIMITED),
+    # Stored by a later release that knows more problems.
+    ('Known', {'check_problem': 'unheard-of', 'last_checked': timedelta(hours=3)},
+     r"No successful check since [^.]*\. The worker's log says why\.", 'unheard-of'),
+    ('Known', {'check_problem': 'gone', 'last_checked': timedelta(days=9), 'enabled': False},
+     'Off. Last checked ', 'YouTube does not find'),
+    (None, {'check_problem': 'gone', 'enabled': False}, 'Off · Older videos too', 'Never checked'),
+])
+def test_reason_of_a_failed_check(client, db, name, fields, shown, hidden):
+    now = utcnow()
+    subscribe(db, name, **{key: now - value if isinstance(value, timedelta) else value
+                           for key, value in fields.items()})
+    page = client.get('/subscriptions').text
+    rows = visible(page[page.index('<ul class="rows">'):])
+
+    assert re.search(shown, rows)
+    assert hidden not in rows
+    # The reason stands in for the general line about late checks.
+    assert WAITS not in visible(page)
+
+
+# One whose check fails keeps the actions its state allows: asked for its older videos already, it is
+# not asked again, and one that is gone but was checked before still offers them.
+def test_actions_beside_a_reason(client, db):
+    asked = subscribe(db, 'Asked', check_problem='gone')
+    checked = subscribe(db, 'Checked', url=CHANNEL + '2', check_problem='gone', last_checked=utcnow())
+    offered = actions(client.get('/subscriptions').text)
+
+    assert [sub for sub in (asked, checked)
+            if f'/subscriptions/{sub}/backfill-now' in offered] == [checked]
+
+
+# Switching one off keeps its stored reason out of sight; switching it on forgets it, since only the
+# next check can tell whether it still holds.
+def test_switching_on_forgets_the_reason(client, db):
+    sub_id = subscribe(db, 'Known', check_problem='gone', last_checked=utcnow())
+
+    assert GONE in visible(client.get('/subscriptions').text)
+    assert GONE not in visible(client.post(f'/subscriptions/{sub_id}/toggle-enabled').text)
+    assert GONE not in visible(client.post(f'/subscriptions/{sub_id}/toggle-enabled').text)
+    with db() as session:
+        assert session.get(Subscription, sub_id).check_problem is None
 
 
 # One that was off for long has no recent check to show when it is switched on. The page says that its

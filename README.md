@@ -95,8 +95,9 @@ Open the UI under the name the proxy serves it at.
   or Channel by the address, and you can change it. An address that does not fit stays in the
   field with the reason under it.
 - **Subscribe:** on the Subscriptions page, paste the address of a channel or playlist. Choose
-  "Older videos too" or "New videos only". Each subscription says when it was last checked, and in
-  red when no check has worked for two hours. Its switch turns the checks off and on.
+  "Older videos too" or "New videos only". Each subscription says when it was last checked. It says
+  in red why the checks fail: at once for a channel or playlist that is gone or private, else after
+  two hours without a check that worked. Its switch turns the checks off and on.
 - **Follow a download:** the start page shows what runs, what waits and what did not finish. A
   failure says why, and when the next automatic try comes. A download's page shows its details, the
   videos of a playlist and the end of its log. History lists what finished, failed or was cancelled.

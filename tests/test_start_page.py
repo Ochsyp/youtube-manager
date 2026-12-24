@@ -108,6 +108,14 @@ def test_running_video_and_its_position():
      'This address is no video, playlist or channel.'),
     ('ERROR: unable to write data: [Errno 28] No space left on device', 'The disk is full.'),
     ('No yt-dlp output for 600s', 'The download stood still and was stopped.'),
+    ('ERROR: unable to download video data: <urlopen error [Errno -3] Temporary failure in name '
+     'resolution>', 'The worker had no connection to YouTube.'),
+    # A network drive that is down is no missing connection to YouTube.
+    ("ERROR: unable to open for writing: [Errno 113] No route to host: 'x.part'",
+     "unable to open for writing: [Errno 113] No route to host: 'x.part'"),
+    ('ERROR: unable to write data: [Errno 110] Connection timed out',
+     'unable to write data: [Errno 110] Connection timed out'),
+    ("[Errno 110] Connection timed out: 'Example'", "[Errno 110] Connection timed out: 'Example'"),
     (ALL_SKIPPED_ERROR, ALL_SKIPPED_ERROR),
     (None, 'No reason was recorded.'),
     ('  ', 'No reason was recorded.'),
