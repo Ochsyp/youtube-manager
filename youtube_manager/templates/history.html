@@ -18,15 +18,11 @@
             {% call actions.menu('history-menu', 'More actions for the history') %}
                 {% if jobs %}
                     <button type="button" class="start-selecting" onclick="setSelecting(true)">Select several</button>
-                    {# Hands every entry back to the worker, on all pages and not just this one, so the
-                       question says so. It is built here and rendered with tojson into a
-                       single-quoted attribute: tojson double-quotes the string and escapes ' and
-                       HTML characters, so nothing in it can end the string or the attribute. #}
-                    {% set question = 'Refresh the details of {:,} download{}, on every page of the history and with every video of a playlist?'.format(
-                       total, '' if total == 1 else 's') %}
+                    {# Hands every entry with a file back to the worker, on all pages and not just this
+                       one, so the question says so. #}
                     <form action="/history/redownload-all" method="post"
-                          onsubmit='return confirm({{ question | tojson }});'>
-                        <button>Refresh details of all {{ '{:,}'.format(total) }}</button>
+                          onsubmit="return confirm('Refresh the details of every download that has a file, on all pages of the history? Nothing else is downloaded.');">
+                        <button>Refresh details of all</button>
                     </form>
                 {% endif %}
                 {# Marks failed and cancelled downloads completed when their file turns out to be on disk

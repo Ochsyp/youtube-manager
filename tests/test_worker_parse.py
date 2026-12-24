@@ -19,8 +19,8 @@ from youtube_manager.worker import parse_completion_speed, parse_progress_line
         ('[download]  45.0% of ~ 10.00MiB at  1.00KiB/s ETA 02:00 (frag 3/10)', ('45.0%', '1.00KiB/s')),
         ('[download] 100% of 559.84MiB in 00:00:31 at 18.01MiB/s', ('100%', '18.01MiB/s')),
         ('[download]   0.0% of ~  1.20GiB at  Unknown B/s ETA Unknown', ('0.0%', None)),
-        ('[download] Destination: Title [dQw4w9WgXcQ].f137.mp4', (None, None)),
-        ('[ffmpeg] Merging formats into "Title [dQw4w9WgXcQ].mkv"', (None, None)),
+        ('[download] Destination: Title [exampleVid1].f137.mp4', (None, None)),
+        ('[ffmpeg] Merging formats into "Title [exampleVid1].mkv"', (None, None)),
         ('', (None, None)),
     ],
 )
@@ -33,8 +33,8 @@ def test_parse_progress_line(line, expected):
 @pytest.mark.parametrize(
     'line',
     [
-        '[download] Destination: Fast at 5MB/s [dQw4w9WgXcQ].mp4',
-        '[download] Destination: 50% of fans at 5MiB/s [dQw4w9WgXcQ].mp4',
+        '[download] Destination: Fast at 5MB/s [exampleVid1].mp4',
+        '[download] Destination: 50% of fans at 5MiB/s [exampleVid1].mp4',
     ],
 )
 def test_title_with_speed_on_destination_line_yields_no_speed(line):
@@ -51,7 +51,7 @@ def test_title_with_speed_on_destination_line_yields_no_speed(line):
         ('[download] 100% of 3.40KiB in 00:00:00 at 512.00B/s', '512.00B/s'),
         ('[download]  62.5% of  15.30MiB at 4.80MiB/s ETA 00:02', None),
         ('[download] 100% of 559.84MiB', None),
-        ('[download] Destination: Done in 00:01 at 5MB/s [dQw4w9WgXcQ].mp4', None),
+        ('[download] Destination: Done in 00:01 at 5MB/s [exampleVid1].mp4', None),
         ('', None),
     ],
 )

@@ -29,7 +29,7 @@ SCHEMAS_DIR = REPO_ROOT / 'tests' / 'schemas'
 # keep working when a later release adds a version.
 CURRENT_VERSION = database.SCHEMA_VERSION
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 
 # A schema from before versions: two of today's tables with fewer columns, downloads.youtube_id
 # declared UNIQUE on the column, and no playlists or subscriptions table.

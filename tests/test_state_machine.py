@@ -478,15 +478,193 @@ def test_retry_clears_pending_parent_cancel(client, db, make_job, library):
     )
 
 
-# Insert a completed playlist with one video that has a recorded file and one that failed, send it
-# to Refresh details, and return the playlist and both videos.
+# Insert a completed playlist with two videos that have a recorded file, send it to Refresh details,
+# and return the playlist and both videos.
 def refreshed_playlist(client, make_job) -> tuple[Download, Download, Download]:
     parent = playlist_parent(make_job, 'completed')
-    on_disk = video(make_job, V1, parent_id=parent.id, status='completed',
-                    filename=f'Video [{V1}].mp4')
-    missing = video(make_job, V2, parent_id=parent.id, status='failed')
+    first, second = (
+        video(make_job, youtube_id, parent_id=parent.id, status='completed',
+              filename=f'Video [{youtube_id}].mp4')
+        for youtube_id in (V1, V2)
+    )
     client.post(f'/job/{parent.id}/redownload')
-    return parent, on_disk, missing
+    return parent, first, second
+
+
+# The ways to ask for "Refresh details" of a playlist: on its own page, for the whole history and for
+# a ticked selection.
+REFRESH_ROUTES = ('own page', 'history', 'selection')
+
+
+# Click "Refresh details" for `job` the way `route` names, and return the page that follows.
+def refresh(client, job: Download, route: str):
+    if route == 'own page':
+        return client.post(f'/job/{job.id}/redownload')
+    if route == 'history':
+        return client.post('/history/redownload-all')
+    return client.post('/bulk/redownload', data={'job_ids': [job.id], 'return_to': '/history'})
+
+
+# Have every lookup of the worker work, and every video it takes up finish.
+def lookups_work(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    taken = []
+
+    # Stands in for the refresh of one video: notes it and finishes it.
+    def process(job):
+        if job.request_type == 'video':
+            taken.append(job.id)
+            worker.update_job(job.id, status='completed')
+            worker.finalize_parent_if_done(job.id)
+        else:
+            worker.redownload_or_rename(job)
+
+    monkeypatch.setattr(worker, 'discover_metadata', lambda job, **kwargs: {'title': 'Test playlist'})
+    monkeypatch.setattr(worker, 'apply_metadata', lambda job, metadata: None)
+    while (job := worker.get_next_job()) is not None:
+        process(job)
+    return taken
+
+
+# Refreshing a playlist works on its videos with a file only, on every way to ask for it and in the
+# worker too: one that was cancelled, removed, skipped or failed is not downloaded.
+@pytest.mark.parametrize('route', REFRESH_ROUTES)
+def test_refresh_brings_no_video_back(monkeypatch, client, db, make_job, route):
+    parent = playlist_parent(make_job, 'completed')
+    filed = video(make_job, V1, parent_id=parent.id, status='completed', filename='Video.mp4')
+    others = [
+        video(make_job, V2, parent_id=parent.id, status='cancelled'),
+        video(make_job, V3, parent_id=parent.id, status='cancelled', filename='Partial.mp4'),
+        video(make_job, V4, parent_id=parent.id, status='deleted'),
+        video(make_job, V5, parent_id=parent.id, status=SKIPPED_STATUS),
+        video(make_job, V6, parent_id=parent.id, status='failed'),
+    ]
+    before = statuses(db, *others)
+
+    refresh(client, parent, route)
+
+    assert statuses(db, parent, filed, *others) == ['redownload', 'redownload', *before]
+    assert lookups_work(monkeypatch) == [filed.id]
+    assert statuses(db, parent, filed, *others) == ['failed', 'completed', *before]
+
+
+# "Refresh details of all" and a ticked selection leave a cancelled or failed video without a file
+# alone and say so; the click on that one video still downloads it.
+@pytest.mark.parametrize('route', ['history', 'selection'])
+@pytest.mark.parametrize('status', ['cancelled', 'failed'])
+def test_refresh_of_many_downloads_nothing_new(client, db, make_job, route, status):
+    job = video(make_job, V1, status=status)
+
+    page = refresh(client, job, route)
+
+    assert statuses(db, job) == [status]
+    assert 'No details to refresh. 1 cancelled or without a file was left alone.' in page.text
+    assert f'action="/job/{job.id}/redownload"' in page.text
+    assert 'data-redownloadable="0"' in page.text
+
+    refresh(client, job, 'own page')
+    assert statuses(db, job) == ['queued']
+
+
+# "Refresh details of all videos" on a playlist's own page downloads its videos only when every one was
+# skipped or removed: that page says so and offers no other way. One video with a file, or one that
+# was cancelled, and none is downloaded. The history and a selection never download any.
+@pytest.mark.parametrize(('videos', 'after'), [
+    ([(SKIPPED_STATUS, None), (SKIPPED_STATUS, None)], ['redownload', 'queued', 'queued']),
+    ([('deleted', None), ('deleted', None)], ['redownload', 'queued', 'queued']),
+    ([(SKIPPED_STATUS, None), ('deleted', None)], ['redownload', 'queued', 'queued']),
+    ([(SKIPPED_STATUS, None), ('completed', 'Video.mp4')],
+     ['redownload', SKIPPED_STATUS, 'redownload']),
+    ([('deleted', None), ('completed', 'Video.mp4')], ['redownload', 'deleted', 'redownload']),
+    ([(SKIPPED_STATUS, None), ('cancelled', None)], None),
+    ([('deleted', None), ('cancelled', None)], None),
+], ids=['all skipped', 'all removed', 'skipped and removed', 'skipped, one with a file',
+        'removed, one with a file', 'skipped, one cancelled', 'removed, one cancelled'])
+def test_own_page_downloads_only_a_skipped_or_removed_playlist(client, db, make_job, videos, after):
+    # An own playlist for each way to ask, as asking changes it. The settled status is the one the
+    # app gives a playlist of such videos.
+    def insert(prefix: str) -> list[Download]:
+        states = [state for state, _ in videos]
+        settled = next((state for state in ('completed', 'cancelled') if state in states), 'failed')
+        parent = playlist_parent(make_job, settled)
+        return [parent, *(
+            video(make_job, f'{prefix * 10}{number}', parent_id=parent.id, status=state, filename=file)
+            for number, (state, file) in enumerate(videos)
+        )]
+
+    for prefix, route in (('b', 'history'), ('c', 'selection')):
+        rows = insert(prefix)
+        before = statuses(db, *rows)
+        refresh(client, rows[0], route)
+        has_file = any(file for _, file in videos)
+        assert statuses(db, *rows) == (after if has_file else before), route
+
+    rows = insert('d')
+    before = statuses(db, *rows)
+    offered = f'action="/job/{rows[0].id}/redownload"' in client.get(f'/job/{rows[0].id}').text
+    page = refresh(client, rows[0], 'own page')
+    assert offered is (after is not None)
+    assert statuses(db, *rows) == (after or before)
+    assert ('None of its videos has a file' in page.text) is (after is None)
+
+
+# A playlist removed as a whole is downloaded again from its own page, and its row with it.
+def test_own_page_downloads_a_removed_playlist(client, db, make_job):
+    parent = playlist_parent(make_job, 'deleted')
+    child = video(make_job, V1, parent_id=parent.id, status='deleted')
+
+    refresh(client, parent, 'own page')
+
+    assert statuses(db, parent, child) == ['redownload', 'queued']
+
+
+# A cancelled playlist stays cancelled while the videos it had finished are refreshed: settled anew
+# it would count as failed, and the automatic retry would then fetch what the cancel stopped.
+@pytest.mark.parametrize('route', REFRESH_ROUTES)
+def test_refresh_keeps_a_playlist_cancelled(monkeypatch, client, db, make_job, library, route):
+    parent = playlist_parent(make_job, 'cancelled')
+    filed = video(make_job, V1, parent_id=parent.id, status='completed', filename='Video.mp4')
+    failed = video(make_job, V2, parent_id=parent.id, status='failed')
+
+    refresh(client, parent, route)
+
+    assert statuses(db, parent, filed, failed) == ['cancelled', 'redownload', 'failed']
+    assert lookups_work(monkeypatch) == [filed.id]
+    worker.retry_failed_jobs()
+    assert statuses(db, parent, filed, failed) == ['cancelled', 'completed', 'failed']
+
+
+# A failed video retried while its playlist waits for a refresh, by the worker or by a click, does not
+# take that refresh away: the playlist keeps the one status the worker takes it up in.
+@pytest.mark.parametrize('retry', ['worker', 'click'])
+def test_retry_keeps_a_waiting_playlist_refresh(client, db, make_job, library, retry):
+    parent = playlist_parent(make_job, 'failed')
+    filed = video(make_job, V1, parent_id=parent.id, status='completed', filename='Video.mp4')
+    failed = video(make_job, V2, parent_id=parent.id, status='failed')
+    refresh(client, parent, 'own page')
+
+    if retry == 'worker':
+        worker.retry_failed_jobs()
+    else:
+        client.post(f'/retry/{parent.id}')
+
+    assert statuses(db, parent, filed, failed) == ['redownload', 'redownload', 'queued']
+    assert worker.get_next_job().id == parent.id
+
+
+# A video added before the playlist that took it over runs first. The playlist settles with it
+# instead of showing as waiting for good.
+def test_refresh_settles_when_its_videos_ran_first(monkeypatch, client, db, make_job):
+    older = video(make_job, V1, status='completed', filename='Video.mp4')
+    parent = playlist_parent(make_job, 'completed')
+    with db() as session:
+        session.get(Download, older.id).parent_id = parent.id
+        session.commit()
+
+    refresh(client, parent, 'own page')
+
+    assert worker.get_next_job().id == older.id
+    assert lookups_work(monkeypatch) == [older.id]
+    assert statuses(db, parent, older) == ['completed', 'completed']
 
 
 # Have the worker's metadata lookup POST `path` while it runs, as a click during the lookup does.
@@ -501,30 +679,31 @@ def click_during_lookup(monkeypatch: pytest.MonkeyPatch, client, path: str) -> N
 
 
 # Cancelling a playlist while the worker refreshes its metadata for Refresh details stands: the
-# refresh leaves the rows as the cancel left them, the video it had sent for a refresh is cancelled
-# when the worker takes it up, and the playlist settles as cancelled.
+# refresh leaves the rows as the cancel left them, the videos it had sent for a refresh are cancelled
+# when the worker takes them up, their files being gone, and the playlist settles as cancelled.
 def test_cancel_during_parent_refresh_stands(monkeypatch, client, db, make_job):
-    parent, on_disk, missing = refreshed_playlist(client, make_job)
+    parent, *videos = refreshed_playlist(client, make_job)
     click_during_lookup(monkeypatch, client, f'/cancel/{parent.id}')
 
     worker.process_job(worker.get_next_job())
 
-    assert statuses(db, parent, on_disk, missing) == ['queued', 'redownload', 'cancelled']
+    assert statuses(db, parent, *videos) == ['queued', 'redownload', 'redownload']
     assert stored(db, parent.id).cancel_requested is True
 
+    worker.process_job(worker.get_next_job())
     worker.process_job(worker.get_next_job())
 
     row = stored(db, parent.id)
     assert (row.status, row.cancel_requested) == ('cancelled', False)
-    assert statuses(db, on_disk, missing) == ['cancelled', 'cancelled']
+    assert statuses(db, *videos) == ['cancelled', 'cancelled']
 
 
 # Cancelling a playlist during that refresh while none of its videos had started cancels them
 # outright and settles the playlist at once: the refresh leaves it cancelled.
 def test_cancel_of_idle_playlist_during_refresh_stands(monkeypatch, client, db, make_job):
     parent = playlist_parent(make_job, 'completed')
-    first = video(make_job, V1, parent_id=parent.id, status='failed')
-    second = video(make_job, V2, parent_id=parent.id, status='failed')
+    first = video(make_job, V1, parent_id=parent.id, status=SKIPPED_STATUS)
+    second = video(make_job, V2, parent_id=parent.id, status=SKIPPED_STATUS)
     client.post(f'/job/{parent.id}/redownload')
     click_during_lookup(monkeypatch, client, f'/cancel/{parent.id}')
 
@@ -536,13 +715,13 @@ def test_cancel_of_idle_playlist_during_refresh_stands(monkeypatch, client, db, 
 # Cancelling one video during that refresh stands too: the refresh leaves that video as the
 # cancel left it.
 def test_child_cancel_during_parent_refresh_stands(monkeypatch, client, db, make_job):
-    parent, on_disk, missing = refreshed_playlist(client, make_job)
-    click_during_lookup(monkeypatch, client, f'/cancel/{missing.id}')
+    parent, kept, stopped = refreshed_playlist(client, make_job)
+    click_during_lookup(monkeypatch, client, f'/cancel/{stopped.id}')
 
     worker.process_job(worker.get_next_job())
 
-    assert statuses(db, parent, on_disk, missing) == ['queued', 'redownload', 'cancelled']
-    assert stored(db, missing.id).cancel_requested is True
+    assert statuses(db, parent, kept, stopped) == ['queued', 'redownload', 'redownload']
+    assert [stored(db, row.id).cancel_requested for row in (kept, stopped)] == [False, True]
 
 
 # Auto-retry also leaves alone a video whose cancel was still pending when it failed, inside a

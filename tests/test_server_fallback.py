@@ -78,8 +78,8 @@ def servers():
 def download(servers, tmp_path, url: str = f'http://{FIRST}/videoplayback?{QUERY}'):
     info = tmp_path / 'video.info.json'
     info.write_text(json.dumps({
-        'id': 'dQw4w9WgXcQ', 'title': 'Example', 'extractor': 'youtube', 'extractor_key': 'Youtube',
-        'webpage_url': 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        'id': 'exampleVid1', 'title': 'Example', 'extractor': 'youtube', 'extractor_key': 'Youtube',
+        'webpage_url': 'https://www.youtube.com/watch?v=exampleVid1',
         'formats': [{'format_id': '18', 'url': url, 'ext': 'mp4', 'protocol': 'http',
                      'vcodec': 'avc1', 'acodec': 'mp4a'}],
     }), encoding='utf-8')

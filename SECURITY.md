@@ -42,7 +42,8 @@ It does refuse requests that other web pages make through a visitor's browser:
   Anything else, including a missing or `null` Origin, gets 403 and one WARN line in the app log.
 - **Headers on every response:** a Content-Security-Policy limited to the app's own origin
   (inline scripts and styles allowed), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
-  and same-origin Referrer and Cross-Origin-Resource policies.
+  and same-origin Referrer and Cross-Origin-Resource policies. Only an internal error (500) has
+  none of them; its text holds no data.
 
 None of this stops a client on the network that sends the right headers itself. So the reverse
 proxy must be the only way to the container's port: `docs/deployment.md`, Reverse proxy, says how.

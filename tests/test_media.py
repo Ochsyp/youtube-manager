@@ -16,7 +16,7 @@ from youtube_manager.media import (
     is_media_file,
 )
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 
 
 # Every single-video URL shape yields the bare 11-character id, whitespace and a missing scheme

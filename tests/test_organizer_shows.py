@@ -19,7 +19,7 @@ import requests
 from youtube_manager import organizer
 from youtube_manager.database import Channel, Download, Playlist, Subscription
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 CHANNEL_ID = 'UCexampleexampleexample1'
 PLAYLIST_ID = 'PLexampleshow'
 AVATAR_URL = 'https://yt3.ggpht.com/example-avatar'

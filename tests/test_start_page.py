@@ -26,7 +26,7 @@ from youtube_manager.jobstate import (
     video_position,
 )
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 FORBIDDEN = 'ERROR: unable to download video data: HTTP Error 403: Forbidden'
 REFUSED = 'YouTube refused the download (error 403).'
 LIMITED = 'YouTube limits this connection for now.'
@@ -186,7 +186,10 @@ def test_next_try_of_a_playlist():
     assert next_try(row('failed', 'playlist', [first, row('completed')]), now) == NextTry(soon, 2)
     assert next_try(row('failed', 'playlist', [second, first]), now) == NextTry(soon, None)
     assert next_try(row('cancelled', 'playlist', [first]), now) is None
-    assert next_try(row('failed', 'playlist'), now) == NextTry(None, None)
+    # Without videos it has a count of its own.
+    assert next_try(row('failed', 'playlist'), now) == NextTry(None, 1)
+    alone = row('failed', 'playlist', auto_retry_attempts=3, next_auto_retry_at=later)
+    assert next_try(alone, now) == NextTry(later, 4)
 
 
 # A stored time read back from SQLite has lost its offset and still compares.

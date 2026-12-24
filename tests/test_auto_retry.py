@@ -9,6 +9,8 @@
 import logging
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from youtube_manager import database, worker
 from youtube_manager.database import Download
 from youtube_manager.jobstate import MAX_AUTO_RETRIES
@@ -191,6 +193,30 @@ def test_gives_up_after_cap_with_message(monkeypatch, caplog, db, make_job, libr
     assert messages_at(caplog, logging.ERROR) == []
 
 
+# A playlist or channel whose lookup fails for good, here one that is gone, has no videos to follow.
+# It is counted and waits as a video does, says so on its page, and is given up on.
+@pytest.mark.parametrize('kind', ['playlist', 'channel'])
+def test_gives_up_on_a_list_that_is_gone(monkeypatch, caplog, client, db, make_job, library, kind):
+    caplog.set_level(logging.INFO)
+    job = make_job(url='https://www.youtube.com/playlist?list=PLexample', request_type=kind,
+                   status='failed', error=ERROR)
+
+    resets = []
+    for minute in range(0, 24 * 60, 5):
+        retry_pass(monkeypatch, minutes(minute))
+        if row(db, job.id).status == 'queued':
+            resets.append(minute)
+            assert len(resets) == row(db, job.id).auto_retry_attempts
+            fail(db, job.id)
+            page = client.get(f'/job/{job.id}').text.replace('&nbsp;', ' ')
+            assert (f'try {len(resets) + 1} of {MAX_AUTO_RETRIES}' in page) == (len(resets) < 8)
+
+    assert resets == [0, 5, 15, 35, 75, 155, 315, 635]
+    assert row(db, job.id).error == f'Gave up after 8 automatic retries: {ERROR}'
+    errors = messages_at(caplog, logging.ERROR)
+    assert len(errors) == 1 and 'Gave up on 1 download(s)' in errors[0]
+
+
 # A give-up removes what the video left in staging, for a single video and for a playlist's
 # video. A failure there is a WARN, and the give-up stands.
 def test_give_up_removes_staging_leftovers(monkeypatch, caplog, db, make_job, library):
@@ -311,10 +337,12 @@ def test_job_page_shows_auto_retry_count(client, db, make_job, library):
 
 
 # Refresh details gives each video it resets its full count back, for a single video given up on
-# and for each video of a playlist.
+# and for each video of a playlist that has a file.
 def test_redownload_resets_attempts(client, db, make_job, library):
     gone = failed_video(make_job, V1, auto_retry_attempts=MAX_AUTO_RETRIES)
     parent, children = failed_playlist(make_job, 'PL1', {V2: 3, V3: 7})
+    for child in children:
+        worker.update_job(child.id, filename=f'Video [{child.youtube_id}].mp4')
 
     client.post(f'/job/{gone.id}/redownload', follow_redirects=False)
     client.post(f'/job/{parent.id}/redownload', follow_redirects=False)
