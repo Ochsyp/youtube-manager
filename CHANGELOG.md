@@ -7,11 +7,21 @@ describes.
 
 ## [Unreleased]
 
-The first start migrates the database to schema version 4, which adds one column. It copies the
-database to `backups/` first, so the volume needs room for one more copy. Upgrade the web UI and the
-worker in one step, as `docker compose up -d` does. Going back to 1.3.0 needs no step: it logs a
-warning about the newer schema. After going forward again, an old reason can show until the next
-check of that subscription.
+## [1.4.0] - 2026-12-24
+
+The Subscriptions page says why a check failed. No setting changes. yt-dlp stays at 2026.12.12 and
+the bgutil plugin at 2.0.2, so the PO-token provider stays at 2.0.2.
+
+Before a host upgrades, check that the volume holding the database has room for one more copy of it.
+The first start copies the database to `backups/` beside it (`data/backups` by default), as
+`youtube-pre-v4-from-v3-<UTC time>.db`, then adds one column. If the copy cannot be written, the web
+UI logs an ERROR and does not start, and the database stays as it was. Upgrade the web UI and the
+worker in one step, as `docker compose up -d` does: the worker waits up to 300 seconds for that
+migration.
+
+Going back to 1.3.0 needs no step: it runs on the upgraded database and logs a warning about the
+newer schema in each service. After going forward again, an old reason can show until the next check
+of that subscription.
 
 ### Added
 
@@ -845,7 +855,8 @@ plugin refuses a provider of another major release and warns about any other dif
 - No reverse-proxy name is built in. Before deploying, set `YTM_ALLOWED_HOSTS` on the web service
   to the name the proxy serves the UI under, or every request through the proxy gets 400.
 
-[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/Ochsyp/youtube-manager/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.9...v1.3.0
 [1.2.9]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.8...v1.2.9
 [1.2.8]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.7...v1.2.8
