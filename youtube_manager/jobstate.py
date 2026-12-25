@@ -30,8 +30,8 @@ TERMINAL_STATUSES = ('completed', 'failed', 'cancelled', 'deleted')
 # Recorded by a subscription's first scan when backfill_existing is off: marks a video as known,
 # without queuing it, so a later scan cannot take it for new. Queued only on request: a first scan
 # with backfill_existing on ("Get older videos now"), a playlist or channel download that adopts
-# the row, its URL pasted into the start page, or Refresh details on it or on its playlist or
-# channel (videos_to_refresh). Never set on a parent; a parent left in flight with only such children
+# the row, its URL pasted into the start page, or the button that downloads it or its whole playlist
+# or channel (refresh_words). Never set on a parent; a parent left in flight with only such children
 # fails (settle_parent).
 SKIPPED_STATUS = 'skipped'
 
@@ -51,11 +51,10 @@ HISTORY_STATUSES = ('completed', 'failed', 'cancelled')
 PARENT_REQUEST_TYPES = ('playlist', 'channel')
 
 # The error a parent left in flight fails with once every child is SKIPPED_STATUS (see
-# settle_parent): nothing was downloaded, and a refresh on the parent's own page queues each child.
-ALL_SKIPPED_ERROR = (
-    'Every video was skipped, so nothing was downloaded. '
-    '"Refresh details of all videos" on this download\'s page fetches them.'
-)
+# settle_parent): nothing was downloaded, and the button of refresh_words() queues each child.
+# Earlier releases stored the same beginning with the name that button had then (current_error).
+ALL_SKIPPED_START = 'Every video was skipped, so nothing was downloaded'
+ALL_SKIPPED_ERROR = f'{ALL_SKIPPED_START}. "Download all videos" on this download\'s page fetches them.'
 
 # Frequently used status groupings, named so call sites read as intent rather than as literals.
 FAILED_OR_CANCELLED = frozenset({'failed', 'cancelled'})
@@ -378,6 +377,38 @@ def videos_to_refresh(job, alone: bool = False) -> list:
     return videos
 
 
+# What the button that refreshes `job` alone is called, what it asks before it is clicked (None:
+# nothing), what the page says after the click, and whether it downloads instead.
+class RefreshWords(NamedTuple):
+    button: str
+    question: Optional[str]
+    started: str
+    downloads: bool = False
+
+
+# The words for videos_to_refresh(job, alone=True), so that the button always says what it does: a
+# playlist or channel with no file to keep, and a video that was removed or skipped, are downloaded.
+# A failed or cancelled video keeps the name "Refresh details", since Retry stands beside it.
+def refresh_words(job) -> RefreshWords:
+    if not is_parent_request(job):
+        if job.status in ('deleted', SKIPPED_STATUS):
+            return RefreshWords('Download video', None, 'Downloading the video.', downloads=True)
+        return RefreshWords('Refresh details', None, 'Refreshing the details.')
+
+    videos = videos_to_refresh(job, alone=True)
+    if not videos or any(map(has_details_to_refresh, videos)):
+        return RefreshWords('Refresh details of all videos', None, 'Refreshing the details.')
+    if not child_jobs(job):
+        question = 'Look up its videos and download them all?'
+        started = 'Looking up the videos, then downloading them.'
+    elif len(videos) == 1:
+        question, started = 'Download its one video?', 'Downloading its one video.'
+    else:
+        question = f'Download all {len(videos):,} videos?'
+        started = f'Downloading all {len(videos):,} videos.'
+    return RefreshWords('Download all videos', question, started, downloads=True)
+
+
 # =======================================================
 #                  PARENT AGGREGATION
 # =======================================================
@@ -605,10 +636,16 @@ def ordered_videos(job) -> list:
         child_jobs(job), key=lambda v: (v.playlist_index is None, v.playlist_index or 0, v.id or 0))
 
 
+# `error` as this release words it: a playlist whose videos were all skipped may hold the text of an
+# earlier one, which names a button that is called something else now.
+def current_error(error: Optional[str]) -> str:
+    return ALL_SKIPPED_ERROR if (error or '').startswith(ALL_SKIPPED_START) else error or ''
+
+
 # The lines of `error` that tell why: only its ERROR lines when it has any, since a lookup's
 # warnings stand before them.
 def reason_lines(error: Optional[str]) -> list[str]:
-    text = GAVE_UP_PREFIX.sub('', REFRESH_FAILED_PREFIX.sub('', (error or '').strip()))
+    text = GAVE_UP_PREFIX.sub('', REFRESH_FAILED_PREFIX.sub('', current_error(error).strip()))
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     return [line for line in lines if line.startswith('ERROR:')] or lines
 
@@ -734,7 +771,7 @@ def refresh_problem(job) -> Optional[RefreshProblem]:
 def original_message(job) -> Optional[str]:
     status = compute_effective_status(job)
     if status in FAILED_OR_CANCELLED or (status == 'completed' and refresh_failed_at(job)):
-        return REFRESH_FAILED_PREFIX.sub('', job.error or '') or None
+        return REFRESH_FAILED_PREFIX.sub('', current_error(job.error)) or None
     return None
 
 

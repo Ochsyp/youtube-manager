@@ -78,6 +78,7 @@ from youtube_manager.jobstate import (
     parse_progress_value,
     queue_group,
     refresh_problem,
+    refresh_words,
     reset_job_for_retry,
     restart_auto_retry,
     running_video,
@@ -676,6 +677,7 @@ templates.env.globals['ordered_videos'] = ordered_videos
 templates.env.globals['original_message'] = original_message
 templates.env.globals['parse_progress_value'] = parse_progress_value
 templates.env.globals['refresh_problem'] = refresh_problem
+templates.env.globals['refresh_words'] = refresh_words
 templates.env.globals['running_video'] = running_video
 templates.env.globals['stopped_by_limit'] = stopped_by_limit
 templates.env.globals['stopped_reason'] = stopped_reason
@@ -1703,7 +1705,8 @@ def request_redownloads(db, jobs: list[Download]) -> str:
 
 
 # POST /job/{job_id}/redownload: queues a refresh of the job, or a download of it when it has no
-# file, then back to the job page; refused with a flash while it is in progress or a list has nothing.
+# file (jobstate.refresh_words), then back to the job page; refused with a flash while it is in
+# progress or a list has nothing.
 @app.post('/job/{job_id}/redownload')
 def request_redownload(job_id: RowId):
     with Session() as db:
@@ -1713,6 +1716,8 @@ def request_redownload(job_id: RowId):
 
         # The stored id, so nothing from the request ends up in the redirect.
         page = f'/job/{job.id}'
+        # Read before the request changes the statuses they follow from.
+        words = refresh_words(job)
         nothing = not is_in_progress(job) and not videos_to_refresh(job, alone=True)
         requested = request_job_redownload(db, job, alone=True)
         db.commit()
@@ -1721,7 +1726,7 @@ def request_redownload(job_id: RowId):
         return redirect_refused(page, NOTHING_TO_REFRESH_MESSAGE)
     if not requested:
         return redirect_refused(page, REDOWNLOAD_REFUSED_MESSAGE)
-    return redirect_with_flash(page, 'Refreshing the details.')
+    return redirect_with_flash(page, words.started)
 
 
 # POST /job/{job_id}/delete: removes the job's files, keeping the row as 'deleted'.
