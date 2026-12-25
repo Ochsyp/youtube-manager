@@ -30,14 +30,15 @@ deno, which runs it, ship in the image.
 
 ### The bgutil provider
 
-The worker's `Components:` line in its log names the release of the image's bgutil plugin. Run
-the provider on that release. Each release's `compose.example.yaml` already names it:
+The worker's `Components:` line in its log names the release of the image's bgutil plugin. Each
+release's `compose.example.yaml` already names the same one for the provider. Keep them the same:
 
 - The plugin refuses a provider of another major release, and warns about any other difference.
 - yt-dlp asks YouTube as one of several clients, and a release can change which. YouTube gives some
   of them the full format list only with a PO token; without one, those get low-bitrate HLS.
-- The provider does not guarantee that YouTube's bot check ("Sign in to confirm you're not a bot")
-  stays away. That check often passes by itself after a few hours.
+
+The provider does not guarantee that YouTube's bot check ("Sign in to confirm you're not a bot")
+stays away. That check often passes by itself after a few hours.
 
 ## Install
 
@@ -108,8 +109,8 @@ Open the UI under the name the proxy serves it at.
   videos of a playlist and the end of its log. History lists what finished, failed or was cancelled.
 - **Search the history** by title, channel, playlist or address. Every word must occur. Capital
   letters, accents and umlauts make no difference: "uber" finds "Über". A video inside a playlist is
-  found too, with a link to it. Select several and "Refresh details of all found" leave out a
-  playlist that was found only that way.
+  found too, with a link to it. A playlist found only through such a video is left out of "Select
+  several" and "Refresh details of all found" ([what that does](docs/deployment.md#retries-and-stops)).
 - **Rarer actions** are behind the "…" button of a row or a list, such as Remove, Cancel all and
   Select several. For a subscription, Get older videos now is there too.
 - **Find finished files:** when a download failed although its file is in the library, open the

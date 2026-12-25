@@ -98,7 +98,7 @@ docker compose -f compose.example.yaml stop
 
    > **Warning:** to undo an update, take the `youtube-pre-v…` copy that the update made, not a
    > daily snapshot: one taken after the update holds the migrated schema. If that update failed
-   > and left several copies, take its first one.
+   > and left several copies, take the oldest.
 
 4. To go back to the release the copy came from, set `YTM_VERSION` in `.env` to that release: the
    line you wrote down before the update ([Update](../README.md#update), step 2). Set the image of

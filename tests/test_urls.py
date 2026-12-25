@@ -27,6 +27,9 @@ CHANNEL_ID = 'UCexampleexampleexample1'
 NORMALIZE_CASES = [
     (WATCH, 'video', WATCH),
     (f'youtube.com/watch?v={VIDEO_ID}&t=42s', 'video', WATCH),
+    (f'HTTPS://WWW.YouTube.com/watch?v={VIDEO_ID}', 'video', WATCH),
+    (f'Https://youtu.be/{VIDEO_ID}', 'video', WATCH),
+    ('HTTP://youtube.com/@SomeChannel', 'channel', 'https://www.youtube.com/@SomeChannel'),
     (f'http://www.youtube.com/watch?v={VIDEO_ID}', 'video', WATCH),
     (f'https://m.youtube.com/watch?v={VIDEO_ID}&feature=share', 'video', WATCH),
     (f'https://youtu.be/{VIDEO_ID}', 'video', WATCH),

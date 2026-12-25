@@ -9,15 +9,16 @@ describes.
 
 ## [1.6.0] - 2026-12-25
 
-The history has a search, and the button that downloads skipped or removed videos says so. No
-setting changes. yt-dlp stays at 2026.12.12 and the bgutil plugin at 2.0.2, so the PO-token provider
-stays at 2.0.2.
+The history has a search, and the button that downloads skipped or removed videos says so. An
+address with "HTTPS://" in capitals is no longer refused. No setting changes. yt-dlp stays at
+2026.12.12 and the bgutil plugin at 2.0.2, so the PO-token provider stays at 2.0.2.
 
 The database stays at schema version 5, so an update from 1.5.0 changes nothing in it. From an older
 release, read the notes of 1.5.0 first: they say what the first start does to the database.
 
-Going back to 1.5.0 needs no step. A playlist whose videos were all skipped under 1.6.0 then names
-the button "Download all videos", which 1.5.0 calls "Refresh details of all videos".
+Going back to 1.5.0 needs no step. The error message of a playlist whose videos were all skipped
+under 1.6.0 still names the button "Download all videos". In 1.5.0 that button is called "Refresh
+details of all videos".
 
 ### Added
 
@@ -31,6 +32,13 @@ the button "Download all videos", which 1.5.0 calls "Refresh details of all vide
 - The button that downloads what was skipped or removed now says so: "Download video", or "Download
   all videos" for a playlist or channel, which asks first. It was called "Refresh details".
   ([#105](https://github.com/Ochsyp/youtube-manager/pull/105))
+- The documents say more exactly what "Refresh details" leaves alone and which copy of the database
+  to take after a failed update. ([#108](https://github.com/Ochsyp/youtube-manager/pull/108))
+
+### Fixed
+
+- An address that begins with "HTTPS://" in capitals is taken, on the start page, for a
+  subscription and in the search. ([#108](https://github.com/Ochsyp/youtube-manager/pull/108))
 
 ## [1.5.0] - 2026-12-25
 

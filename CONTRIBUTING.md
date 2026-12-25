@@ -314,12 +314,12 @@ or edits or deletes a published one.
 - **The hold.** A release that is published but not yet sealed, or whose seal does not verify, is
   held. So is a sealed one that must not run.
   - The pin stays on the last sealed release that is not held, and the host keeps running that image unchanged.
-  - Such a release reaches the host only after it is sealed, and a new sealed release of the host
-    deployment carries its pin.
+  - One held for its seal reaches the host only after it is sealed, and a new sealed release of the
+    host deployment carries its pin. One that must not run never does.
   - To hold a release that is already sealed, do not merge the change that moves the pin to it. If
-    the host deployment already carries that pin, stop or roll back the deployment's own release;
-    its next one pins a later release. First check that the older release runs on the migrated
-    database ([docs/backups.md](docs/backups.md#older-releases-on-a-newer-database)).
+    the host deployment already carries that pin, first check that the older release runs on the
+    migrated database ([docs/backups.md](docs/backups.md#older-releases-on-a-newer-database)). Then
+    stop or roll back the deployment's own release; its next one pins a later release.
 
 ## Versioning
 

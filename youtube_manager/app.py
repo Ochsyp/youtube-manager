@@ -89,7 +89,7 @@ from youtube_manager.jobstate import (
     video_position,
     videos_to_refresh,
 )
-from youtube_manager.media import extract_youtube_id
+from youtube_manager.media import extract_youtube_id, with_scheme
 from youtube_manager.organizer import remove_downloaded_files, remove_staging_leftovers
 from youtube_manager.search import SEARCH_LENGTH, Hit, clean_search, find, search_words
 
@@ -471,11 +471,6 @@ VIDEO_PATH_PREFIXES = ('/shorts/', '/embed/', '/live/', '/v/')
 
 # The id segment of YouTube's playlist embed, /embed/videoseries?list=<id>, which names no video.
 PLAYLIST_EMBED_SEGMENT = 'videoseries'
-
-
-# Canonicalises a URL so it carries a scheme, which urlparse() needs to parse the hostname.
-def with_scheme(url: str) -> str:
-    return url if url.startswith(('http://', 'https://')) else f'https://{url}'
 
 
 # The YOUTUBE_DOMAINS entry this URL belongs to, matched exactly or as a subdomain, else None.
