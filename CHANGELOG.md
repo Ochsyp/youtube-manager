@@ -44,6 +44,8 @@ goes forward again.
 - "Refresh details" of many downloads downloads nothing new. In the history, a selection or a
   playlist, what was cancelled, removed or skipped, or has no file, stays as it is.
   ([#100](https://github.com/Ochsyp/youtube-manager/pull/100))
+- The documents repeat less, and "What can go wrong" in the README leads to more of the places
+  that help. ([#102](https://github.com/Ochsyp/youtube-manager/pull/102))
 
 ### Fixed
 

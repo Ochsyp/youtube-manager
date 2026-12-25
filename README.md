@@ -87,8 +87,7 @@ docker compose -f compose.example.yaml up -d
    ([docs/backups.md](docs/backups.md)).
 
 Each release is published as `ghcr.io/ochsyp/youtube-manager:X.Y.Z`. The tag `latest` moves with
-every release that is not a pre-release. [docs/deployment.md](docs/deployment.md) has the volumes,
-the settings and how the containers stop.
+every release that is not a pre-release.
 
 ## Use it
 
@@ -156,13 +155,13 @@ warning in step 1 applies. To try an update on a copy of the database first, see
 
 | What you see | Why | Where to look |
 |---|---|---|
-| Low-quality downloads | yt-dlp uses a client that needs a PO token, and no bgutil provider of the plugin's release is reachable | [The bgutil provider](#the-bgutil-provider) |
+| Low-quality downloads | yt-dlp uses a client that needs a PO token, and no bgutil provider of the plugin's major release is reachable | [The bgutil provider](#the-bgutil-provider) |
 | "YouTube limits this connection for now" | YouTube's bot check or rate limit, for every video asked for from your address; waiting helps | [The bgutil provider](#the-bgutil-provider), [Retries](docs/deployment.md#retries-and-stops) |
 | Every request gets 400 | the `Host` is not in `YTM_ALLOWED_HOSTS`, or a client reaches the published port directly, under another address than `localhost` or `127.0.0.1` | [Host pinning](SECURITY.md#known-exposure) |
 | Every POST gets 403 | the proxy drops the port from `Host` | [Reverse proxy](docs/deployment.md#reverse-proxy) |
-| Nothing is filed | the `LIBRARY_SENTINEL` file is missing, or the library is not writable for `PUID` | [The library sentinel](docs/deployment.md#the-library-sentinel) |
+| Nothing is filed | the `LIBRARY_SENTINEL` file is missing, or the library is not writable for `PUID` | [The library sentinel](docs/deployment.md#the-library-sentinel), [Install](#install), step 2 |
 | The worker restarts in a loop | the staging folder is not writable for `PUID` | [Install](#install), step 2 |
-| A service exits at start | the database has a schema from a later major release, or the volume has no room for the pre-migration copy | [Migrations](docs/backups.md#before-a-migration) |
+| A service exits at start | the database has a schema from a later major release, or the volume has no room for the pre-migration copy | [Older releases on a newer database](docs/backups.md#older-releases-on-a-newer-database), [Migrations](docs/backups.md#before-a-migration) |
 | A stop is cut off | the stop grace period is too short for a large copy | [Stopping](docs/deployment.md#retries-and-stops) |
 
 ## Repository layout

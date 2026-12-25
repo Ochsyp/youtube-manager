@@ -33,7 +33,7 @@ flowchart LR
 3. The worker reads the jobs from the same database. Its job loop drives yt-dlp, the
    subscriptions and the organizer.
 4. yt-dlp gets PO tokens from the bgutil provider (the `bgutil-provider` service) and downloads
-   into `/downloads`. YouTube needs the tokens for its full format list.
+   into `/downloads`. The README says [what the tokens are for](../README.md#the-bgutil-provider).
 5. The organizer files each finished download into `/media`, then asks Jellyfin to rescan when
    Jellyfin is set up.
 
@@ -90,7 +90,7 @@ All settings are environment variables.
 |---|---|---|
 | `DOWNLOAD_PATH` | `/downloads` | staging directory yt-dlp writes into |
 | `MEDIA_PATH` | `/media` | library root the organizer files into |
-| `LIBRARY_SENTINEL` | unset | worker only: a file on the library disk. Create the file before you set the variable ([below](#the-library-sentinel)) |
+| `LIBRARY_SENTINEL` | unset | worker only: a file on the library disk ([below](#the-library-sentinel)) |
 | `YOUTUBE_DB_URI` | `sqlite:////app/data/youtube.db` | SQLite database URL ([below](#the-database-url)) |
 | `POT_PROVIDER_URL` | unset | bgutil provider base URL passed to yt-dlp; when empty, no PO-token arguments are passed |
 | `JELLYFIN_URL`, `JELLYFIN_TOKEN` | unset | Jellyfin base URL and API key (secret); the library refresh runs only when both are set |
@@ -151,7 +151,8 @@ can start again. A job with a cancel pending is cancelled instead.
 
 **Stalls.** A download whose yt-dlp prints nothing for 30 minutes is abandoned.
 
-**Stopping.** On SIGTERM the worker stops within a few seconds:
+**Stopping.** On SIGTERM the worker stops within a few seconds, or once the copy of a file or of
+the database that it is writing is done:
 
 - A download or a yt-dlp lookup ends with every process it started, and its job goes back in the
   queue.
