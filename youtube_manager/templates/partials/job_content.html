@@ -32,10 +32,12 @@
             {{ actions.refresh_failed(job) }}
         {% elif status == 'deleted' %}
             <h2>Removed</h2>
-            <p>It is on no list any more. Refresh details downloads it again.</p>
+            {% set words = refresh_words(job) %}
+            <p>It is on no list any more.
+                {%- if words.downloads %} “{{ words.button }}” fetches {{ 'it' if job.request_type == 'video' else 'them' }} again.{% endif %}</p>
         {% elif status == 'skipped' %}
             <h2>Skipped</h2>
-            <p>It is older than the subscription that found it. Refresh details downloads it.</p>
+            <p>It is older than the subscription that found it. “{{ refresh_words(job).button }}” fetches it.</p>
         {% else %}
             <h2>{{ actions.waiting_words(status) }}</h2>
             <p>{% if videos %}{{ format_children_summary(job) }}

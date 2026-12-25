@@ -145,8 +145,10 @@ several at once.
 - In a playlist, a selection or the whole history, it leaves alone what has no file or was
   cancelled, removed or skipped. A video is skipped when it is older than the subscription that
   found it.
-- On the page of one video without a file, it downloads that video.
-- On the page of a playlist or channel whose videos were all skipped or removed, it downloads them.
+- For one failed or cancelled video without a file, it downloads that video, as Retry does.
+- For what has no file because it was skipped or removed, the button says what it does instead:
+  "Download video", or "Download all videos" for a playlist or channel. The second also stands on a
+  list whose videos were never looked up, and it asks first.
 
 A finished video stays finished when "Refresh details" fails or is cancelled, as long as its file is
 there. The page says why it failed, and it is not repeated by itself. After a bot check or rate

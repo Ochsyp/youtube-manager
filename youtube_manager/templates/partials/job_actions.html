@@ -74,12 +74,14 @@
 {% endmacro %}
 
 {# Fetches the details again and rewrites the NFO, keeping a video file already on disk (see
-   worker.redownload_or_rename). A single video without a file is downloaded. Not while the job is
-   in progress or for a list with nothing to refresh, when the route refuses it. #}
+   worker.redownload_or_rename). With no file to keep it downloads instead, and is called so; for a
+   whole playlist or channel it asks first (jobstate.refresh_words). Not while the job is in progress
+   or for a list with nothing to refresh, when the route refuses it. #}
 {% macro refresh_details(job) %}
     {% if not is_in_progress(job) and videos_to_refresh(job, alone=true) %}
-        <form action="/job/{{ job.id }}/redownload" method="post">
-            <button id="job-{{ job.id }}-refresh">{{ 'Refresh details of all videos' if ordered_videos(job) else 'Refresh details' }}</button>
+        {% set words = refresh_words(job) %}
+        <form action="/job/{{ job.id }}/redownload" method="post"{% if words.question %} onsubmit='return confirm({{ words.question | tojson }});'{% endif %}>
+            <button id="job-{{ job.id }}-refresh">{{ words.button }}</button>
         </form>
     {% endif %}
 {% endmacro %}

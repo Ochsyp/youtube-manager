@@ -6,6 +6,7 @@
 # and refusing a redownload of a running job or a worker write to a deleted row. No yt-dlp runs.
 # -------------------------------------------------------
 
+import html
 import logging
 import re
 import sqlite3
@@ -436,7 +437,7 @@ def test_update_job_still_moves_updated_at(db, make_job):
 
 
 # A parent left in flight with nothing but skipped children, adopted unchanged, fails with the
-# way to fetch them instead of staying in 'expanding' for good, and Refresh details on it then
+# way to fetch them instead of staying in 'expanding' for good, and Download all videos on it then
 # queues every child. A parent already settled keeps its status.
 def test_all_skipped_children_settle_parent_failed(client, db, make_job):
     stuck = playlist_parent(make_job, 'expanding')
@@ -449,7 +450,7 @@ def test_all_skipped_children_settle_parent_failed(client, db, make_job):
 
     row = stored(db, stuck.id)
     assert (row.status, row.completed_at is not None) == ('failed', True)
-    assert 'skipped' in row.error and 'Refresh details' in row.error
+    assert 'skipped' in row.error and 'Download all videos' in row.error
 
     client.post(f'/job/{stuck.id}/redownload')
 
@@ -565,9 +566,9 @@ def test_refresh_of_many_downloads_nothing_new(client, db, make_job, route, stat
     assert statuses(db, job) == ['queued']
 
 
-# "Refresh details of all videos" on a playlist's own page downloads its videos only when every one was
-# skipped or removed: that page says so and offers no other way. One video with a file, or one that
-# was cancelled, and none is downloaded. The history and a selection never download any.
+# The button on a playlist's own page downloads its videos only when every one was skipped or removed:
+# that page offers no other way. One video with a file, or one that was cancelled, and none is
+# downloaded. The history and a selection never download any.
 @pytest.mark.parametrize(('videos', 'after'), [
     ([(SKIPPED_STATUS, None), (SKIPPED_STATUS, None)], ['redownload', 'queued', 'queued']),
     ([('deleted', None), ('deleted', None)], ['redownload', 'queued', 'queued']),
@@ -605,6 +606,90 @@ def test_own_page_downloads_only_a_skipped_or_removed_playlist(client, db, make_
     assert offered is (after is not None)
     assert statuses(db, *rows) == (after or before)
     assert ('None of its videos has a file' in page.text) is (after is None)
+
+
+# The words of the refresh button of `job` on the page at `path`, unescaped: its name and what it asks
+# before the click, or None for either when it is not there.
+def refresh_button(client, job: Download, path: str) -> tuple[str | None, str | None]:
+    text = html.unescape(client.get(path).text)
+    form = re.search(rf'<form action="/job/{job.id}/redownload"(.*?)</form>', text, re.DOTALL)
+    if not form:
+        return None, None
+    asks = re.search(r"return confirm\(\"(.*?)\"\);", form[1])
+    return re.search(r'<button[^>]*>(.*?)</button>', form[1])[1], asks and asks[1]
+
+
+# A button that downloads is called so, asks first for a whole playlist, and the page after the click
+# says the same: name, question, message and what happens come from one decision, on the playlist's
+# own page and in the history. Nothing looked up yet means everything is still to be downloaded.
+@pytest.mark.parametrize(('videos', 'name', 'question', 'message', 'after'), [
+    ([SKIPPED_STATUS] * 3, 'Download all videos', 'Download all 3 videos?',
+     'Downloading all 3 videos.', ['redownload'] + ['queued'] * 3),
+    (['deleted'] * 2, 'Download all videos', 'Download all 2 videos?',
+     'Downloading all 2 videos.', ['redownload'] + ['queued'] * 2),
+    ([SKIPPED_STATUS, 'deleted'], 'Download all videos', 'Download all 2 videos?',
+     'Downloading all 2 videos.', ['redownload'] + ['queued'] * 2),
+    ([SKIPPED_STATUS], 'Download all videos', 'Download its one video?',
+     'Downloading its one video.', ['redownload', 'queued']),
+    ([], 'Download all videos', 'Look up its videos and download them all?',
+     'Looking up the videos, then downloading them.', ['queued']),
+    (['completed', SKIPPED_STATUS], 'Refresh details of all videos', None,
+     'Refreshing the details.', ['redownload', 'redownload', SKIPPED_STATUS]),
+    (['cancelled', SKIPPED_STATUS], None, None,
+     'None of its videos has a file, so there are no details to refresh.',
+     ['failed', 'cancelled', SKIPPED_STATUS]),
+], ids=['skipped', 'removed', 'mixed', 'one', 'none yet', 'one with a file', 'one cancelled'])
+def test_refresh_button_says_what_it_does(
+    client, db, make_job, videos, name, question, message, after,
+):
+    parent = playlist_parent(make_job, 'failed')
+    children = [
+        video(make_job, f'aaaaaaaaaa{number}', parent_id=parent.id, status=status,
+              filename='Video.mp4' if status == 'completed' else None)
+        for number, status in enumerate(videos)
+    ]
+
+    assert refresh_button(client, parent, f'/job/{parent.id}') == (name, question)
+    # A playlist with nothing but removed and skipped videos counts as removed: not in the history.
+    if 'deleted' not in videos:
+        assert refresh_button(client, parent, '/history') == (name, question)
+
+    page = refresh(client, parent, 'own page')
+
+    assert message in html.unescape(page.text)
+    assert statuses(db, parent, *children) == after
+
+
+# One video that was skipped or removed says that it is downloaded, on its own page and in its
+# playlist's list. One that failed keeps "Refresh details" beside Retry.
+@pytest.mark.parametrize(('status', 'name', 'message'), [
+    (SKIPPED_STATUS, 'Download video', 'Downloading the video.'),
+    ('deleted', 'Download video', 'Downloading the video.'),
+    ('failed', 'Refresh details', 'Refreshing the details.'),
+])
+def test_refresh_button_of_one_video(client, db, make_job, status, name, message):
+    parent = playlist_parent(make_job, 'completed')
+    video(make_job, V2, parent_id=parent.id, status='completed', filename='Video.mp4')
+    job = video(make_job, V1, parent_id=parent.id, status=status)
+
+    for path in (f'/job/{job.id}', f'/job/{parent.id}'):
+        assert refresh_button(client, job, path) == (name, None)
+    hint = '“Download video” fetches it' in client.get(f'/job/{job.id}').text
+    assert hint is (name == 'Download video')
+
+    assert message in refresh(client, job, 'own page').text
+    assert statuses(db, job) == ['queued']
+
+
+# A removed playlist's page names the button it has. With a file left in it, that button refreshes.
+def test_removed_playlist_names_its_button(client, make_job):
+    parent = playlist_parent(make_job, 'deleted')
+    video(make_job, V1, parent_id=parent.id, status='deleted')
+    assert '“Download all videos” fetches them again.' in client.get(f'/job/{parent.id}').text
+
+    video(make_job, V2, parent_id=parent.id, status='completed', filename='Video.mp4')
+    page = client.get(f'/job/{parent.id}').text
+    assert 'It is on no list any more.' in page and 'fetches them' not in page
 
 
 # A playlist removed as a whole is downloaded again from its own page, and its row with it.
@@ -869,7 +954,7 @@ def test_adoption_requeues_one_inert_row_per_video(db, make_job):
 
 
 # A playlist that failed because every video was skipped offers no Retry, which would reset
-# nothing; its error points at Refresh details instead.
+# nothing; its error points at Download all videos instead.
 def test_all_skipped_parent_offers_no_retry(client, db, make_job):
     parent = playlist_parent(make_job, 'expanding')
     video(make_job, V1, parent_id=parent.id, status=SKIPPED_STATUS)

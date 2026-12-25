@@ -20,6 +20,7 @@ from youtube_manager.jobstate import (
     NextTry,
     failure_reason,
     next_try,
+    original_message,
     queue_group,
     running_video,
     stopped_reason,
@@ -118,6 +119,11 @@ def test_running_video_and_its_position():
      'unable to write data: [Errno 110] Connection timed out'),
     ("[Errno 110] Connection timed out: 'Example'", "[Errno 110] Connection timed out: 'Example'"),
     (ALL_SKIPPED_ERROR, ALL_SKIPPED_ERROR),
+    # As releases 1.0.3 to 1.2 and 1.3 to 1.5 stored it, with the names the button had then.
+    ('Every video was skipped, so nothing was downloaded; Redownload (Fetch Metadata for All '
+     'Children) fetches them', ALL_SKIPPED_ERROR),
+    ('Every video was skipped, so nothing was downloaded. "Refresh details of all videos" on this '
+     "download's page fetches them.", ALL_SKIPPED_ERROR),
     (None, 'No reason was recorded.'),
     ('  ', 'No reason was recorded.'),
 ])
@@ -133,6 +139,14 @@ def test_failure_reason_falls_back_to_the_error_line():
     assert failure_reason('Library unavailable: no disk\nmore') == 'Library unavailable: no disk'
     long = failure_reason('ERROR: ' + 'x' * 1000)
     assert len(long) <= 200 and long.endswith('…')
+
+
+# The original message beside the plain words does not name a button of an earlier release either.
+def test_original_message_names_the_button_of_today():
+    old = 'Every video was skipped, so nothing was downloaded. "Refresh details of all videos" ...'
+    assert original_message(row('failed', 'playlist', error=old)) == ALL_SKIPPED_ERROR
+    assert original_message(row('failed', error=FORBIDDEN)) == FORBIDDEN
+    assert original_message(row('failed')) is None
 
 
 # A playlist says how many videos failed, names a single one, and adds the reason they share.

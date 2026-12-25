@@ -11,6 +11,9 @@ describes.
 
 - The documents repeat less, and the way back to an older release names the bgutil provider too.
   ([#104](https://github.com/Ochsyp/youtube-manager/pull/104))
+- The button that downloads what was skipped or removed now says so: "Download video", or "Download
+  all videos" for a playlist or channel, which asks first. It was called "Refresh details".
+  ([#105](https://github.com/Ochsyp/youtube-manager/pull/105))
 
 ## [1.5.0] - 2026-12-25
 
