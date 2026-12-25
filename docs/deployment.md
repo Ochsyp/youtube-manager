@@ -67,16 +67,19 @@ not answer. With a library disk that is not mounted, it can show the disk undern
 Serve the UI through any reverse proxy:
 
 1. Set `YTM_ALLOWED_HOSTS` to the name the proxy serves the UI under.
-2. Let the proxy pass on the `Host` header the browser sent, port included, or every POST gets
-   403. In nginx that is `proxy_set_header Host $http_host;`, because `$host` drops the port.
-   Caddy and Traefik pass it on by default.
+2. Let the proxy pass on the `Host` header the browser sent, port included. Otherwise every request
+   gets 400, or every POST over plain HTTP gets 403. In nginx that is
+   `proxy_set_header Host $http_host;`, because `$host` drops the port. Caddy and Traefik pass it
+   on by default.
 3. Let the proxy admit only the clients and probes that should reach the UI. Publish the
-   container's port to nothing else.
+   container's port to nothing else:
+   - for a proxy on the same host, on `127.0.0.1` only, as the example does;
+   - for a proxy in a container, not at all: remove `ports:` and put both on one Docker network.
 
 The UI refuses some requests on its own:
-[SECURITY.md, Known exposure](../SECURITY.md#known-exposure) lists them. Its cross-origin guard means a manual POST must send the UI's origin. The example
-below retries every failed job, so run it only when you mean that. Put your UI's name in place of
-`ytdl.example.test`:
+[SECURITY.md, Known exposure](../SECURITY.md#known-exposure) lists them. Its cross-origin guard
+means a manual POST must send the UI's origin. The example below retries every failed job, so run
+it only when you mean that. Put your UI's address in both places, with `https://` if it uses that:
 
 ```sh
 curl -X POST -H 'Origin: http://ytdl.example.test' http://ytdl.example.test/retry-all
@@ -88,14 +91,14 @@ All settings are environment variables.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DOWNLOAD_PATH` | `/downloads` | staging directory yt-dlp writes into |
-| `MEDIA_PATH` | `/media` | library root the organizer files into |
-| `LIBRARY_SENTINEL` | unset | worker only: a file on the library disk ([below](#the-library-sentinel)) |
+| `DOWNLOAD_PATH` | `/downloads` | the staging area ([Volumes](#volumes)) |
+| `MEDIA_PATH` | `/media` | the library ([Volumes](#volumes)) |
+| `LIBRARY_SENTINEL` | unset | worker only: a file on the library disk. Create the file before you set the variable ([below](#the-library-sentinel)) |
 | `YOUTUBE_DB_URI` | `sqlite:////app/data/youtube.db` | SQLite database URL ([below](#the-database-url)) |
 | `POT_PROVIDER_URL` | unset | bgutil provider base URL passed to yt-dlp; when empty, no PO-token arguments are passed |
 | `JELLYFIN_URL`, `JELLYFIN_TOKEN` | unset | Jellyfin base URL and API key (secret); the library refresh runs only when both are set |
 | `WORKER_HEARTBEAT_PATH` | `/tmp/worker-heartbeat` | liveness file for the worker healthcheck. The healthcheck in `compose.example.yaml` reads the default path, so change it there too |
-| `YTM_DB_SNAPSHOT_TIME` | `00:30` | worker only: time of the daily database snapshot ([backups.md](backups.md#daily-snapshots)) |
+| `YTM_DB_SNAPSHOT_TIME` | `00:30` | worker only: UTC time of the daily database snapshot ([backups.md](backups.md#daily-snapshots)) |
 | `YTM_ALLOWED_HOSTS` | unset | web only: comma-separated extra host names or IPs the UI answers to, such as `ytdl.example.test` ([host pinning](../SECURITY.md#known-exposure)) |
 | `PUID`, `PGID` | `1000` | user and group the containers run as |
 | `TZ` | | timezone of the log timestamps |
@@ -108,16 +111,17 @@ All settings are environment variables.
 the host. While the file is missing, the organizer files nothing and logs ERROR at most once an
 hour. So a library disk that is not mounted gets no files.
 
-While the file is missing, the worker also does not download a library video again because it cannot
-find it. Without the variable, "Refresh details" downloads such a video again when the disk is gone.
+"Refresh details" downloads a video again when it cannot find the video's file. While the sentinel
+file is missing, it does not do that for a video in the library. Without the variable, it does so
+even when only the disk is gone.
 
 > **Warning:** create the file before you set the variable, or nothing is filed.
 
 ### The database URL
 
-`YOUTUBE_DB_URI` is a SQLite URL for Python's sqlite3 driver. The default is `data/youtube.db`
-at the repository root, which is `/app` in the image. The web UI and the worker refuse a URL for
-any other database or driver at start.
+`YOUTUBE_DB_URI` is a SQLite URL for Python's sqlite3 driver. The web UI and the worker refuse a
+URL for any other database or driver at start. Run from a checkout, both use `data/youtube.db` in it
+by default.
 
 ### Egress proxy
 
@@ -134,14 +138,19 @@ up to 6 hours. It survives a restart, and the retries stop after 8 (about 17 hou
 limits the connection (its bot check or rate limit), the wait starts at 1 hour instead, and the 8
 retries take about 37 hours. An address that yt-dlp does not support is not retried.
 
-**Refreshing the details.** "Refresh details" works on what has a file. In a playlist, a selection
-or the whole history, it leaves alone what was cancelled, removed or skipped, or has no file yet. On
-the page of one video without a file, it downloads that video. The same holds for a list whose
-videos were all skipped or removed.
+**Refreshing the details.** "Refresh details" asks YouTube for a video's title and other details
+again and files the video anew with them. It is on the page of each download, and in the History for
+several at once.
 
-A finished video stays finished when "Refresh details" fails or is
-cancelled, as long as its file is there. The page says why it failed, and it is not repeated by
-itself. After a bot check or rate limit, the other refreshes that wait stop too.
+- In a playlist, a selection or the whole history, it leaves alone what has no file or was
+  cancelled, removed or skipped. A video is skipped when it is older than the subscription that
+  found it.
+- On the page of one video without a file, it downloads that video.
+- On the page of a playlist or channel whose videos were all skipped or removed, it downloads them.
+
+A finished video stays finished when "Refresh details" fails or is cancelled, as long as its file is
+there. The page says why it failed, and it is not repeated by itself. After a bot check or rate
+limit, the other refreshes that wait stop too.
 
 **Silent servers.** YouTube names two servers for most videos. When the first does not answer two
 tries in a row, the download goes to the other one and keeps what it already has.
@@ -149,14 +158,16 @@ tries in a row, the download goes to the other one and keeps what it already has
 **Restarts.** After a restart, the worker puts each job it left unfinished back where its work
 can start again. A job with a cancel pending is cancelled instead.
 
-**Stalls.** A download whose yt-dlp prints nothing for 30 minutes is abandoned.
+**Stalls.** A download whose yt-dlp prints nothing for 30 minutes counts as failed, and is retried
+like any other.
 
 **Stopping.** On SIGTERM the worker stops within a few seconds, or once the copy of a file or of
 the database that it is writing is done:
 
 - A download or a yt-dlp lookup ends with every process it started, and its job goes back in the
   queue.
-- The subscription check, the backfills and filing stop between two items, never inside a copy.
+- The subscription check, the passes that fill in missing playlist details, and filing stop between
+  two items, never inside a copy.
 
 > **Warning:** give the worker a stop grace period of 60 seconds, as `compose.example.yaml` does.
 > Filing a large file to a slow disk can outlast Docker's default of 10 seconds. A copy cut

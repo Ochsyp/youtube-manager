@@ -1,6 +1,6 @@
 # Contributing
 
-youtube-manager downloads YouTube videos into a media library. One maintainer runs it.
+youtube-manager downloads YouTube videos into a media library.
 
 <!-- standard:begin workflow -->
 ## Workflow
@@ -163,9 +163,10 @@ docker build -t youtube-manager .
 - It builds the image for the local architecture, with `dev` as its version.
   `--build-arg VERSION=<version>` sets another.
 - It needs BuildKit, Docker's default builder since version 23.
-- To run such a build with `compose.example.yaml`, set both `image:` lines to `youtube-manager`.
+- To run such a build with `compose.example.yaml`, set the `image:` lines of the
+  services `youtube-manager` and `youtube-worker` to `youtube-manager`.
 
-The image takes only the files that `.dockerignore` lets in; no document reaches it.
+The image takes only the files that `.dockerignore` lets in; of the documents, only `LICENSE`.
 `tests/test_build.py` checks that list against the Dockerfile's `COPY` lines.
 
 ## Test data
@@ -176,7 +177,7 @@ Examples and tests use made-up values only:
 - video ids such as `exampleVid1` and `smoketest01`;
 - the stand-in for yt-dlp in `tests/fakes/yt_dlp_fake.py`.
 
-The privacy rules are the `base` pack.
+The hooks and CI hold every change to the privacy rules of the pack `.githooks/rules/base`.
 
 ## Schema changes
 
@@ -188,13 +189,13 @@ A schema change:
 1. adds a step to `MIGRATIONS` there, keyed by the version it brings the database to;
 2. raises `SCHEMA_VERSION` to that key.
 
-After the pre-migration copy ([docs/backups.md](docs/backups.md#before-a-migration)), each step
-runs in one transaction that also writes the version it reaches.
+[docs/backups.md](docs/backups.md#before-a-migration) says how a start runs the steps. The
+transaction of each step also writes the version it reaches.
 
 | Kind of step | Version | Release |
 |---|---|---|
 | one the previous release keeps working through | the next in its hundred, such as 2 after 1 | can be a minor |
-| any other | the next hundred, such as 101 after 1 | a major, with `### Migration (cannot be rolled back)` ([Versioning](#versioning)) |
+| any other | the next hundred, such as 101 after 1 | a major ([Versioning](#versioning)) |
 
 **A step the previous release keeps working through** may:
 
@@ -206,12 +207,12 @@ An ORM `default=` alone never reaches the DDL, so a file created fresh would ref
 release's inserts.
 
 **Any other step** is one such as a dropped, renamed or retyped column, a NOT NULL column without
-a DDL default, or a UNIQUE or CHECK constraint. Releases that know schema versions refuse the
-migrated file, and older ones would misread it.
+a DDL default, or a UNIQUE or CHECK constraint. Older releases then refuse the migrated file, or
+misread it ([which do what](docs/backups.md#older-releases-on-a-newer-database)).
 
 **Every step** runs against a live file and against today's ORM. A step may meet a database that
-already has its change, so it must then change nothing. That includes columns, tables and indexes that an earlier step
-already created from the ORM.
+already has its change, so it must then change nothing. That includes columns, tables and indexes
+that an earlier step already created from the ORM.
 
 **Freeze the schema.** Save the new version's schema as `tests/schemas/v<version>.sql`, from a file
 the release creates fresh. A schema change without its step and its frozen file fails the tests.
@@ -299,7 +300,7 @@ or edits or deletes a published one.
   `ghcr.io/ochsyp/youtube-manager`.
   - The "Container image" section of the release notes names it by version and digest:
     `ghcr.io/ochsyp/youtube-manager:X.Y.Z@sha256:...`.
-  - The image is attested by that digest.
+  - The image is pushed by digest only, with provenance and an SBOM, and attested by that digest.
   - The release's asset `image.json` names it, and `SHA256SUMS` holds the checksum of
     `image.json`.
 - **A host.** A host that installs only sealed releases runs the image pinned by version and
@@ -307,14 +308,18 @@ or edits or deletes a published one.
   - It need not check this repository's seal itself, when it installs only sealed releases of
     its own deployment and those carry the pin.
   - Before a reviewed change moves the pin, whoever writes that change verifies `seal/vX.Y.Z`
-    against the release key. They also check that the digest it pins is the one this release
-    names. This is the pinned host's seal check that `SECURITY.md`, Sealed releases, allows.
+    against the maintainer's offline signing key. They also check that the digest it pins is the one
+    this release names. This is the pinned host's seal check that `SECURITY.md`, Sealed releases,
+    allows.
 - **The hold.** A release that is published but not yet sealed, or whose seal does not verify, is
-  held.
-  - The pin stays on the last sealed release, and the host keeps running that image unchanged.
+  held. So is a sealed one that must not run.
+  - The pin stays on the last sealed release that is not held, and the host keeps running that image unchanged.
   - Such a release reaches the host only after it is sealed, and a new sealed release of the host
     deployment carries its pin.
-  - A release that must not reach it is never sealed, and a later sealed release replaces it.
+  - To hold a release that is already sealed, do not merge the change that moves the pin to it. If
+    the host deployment already carries that pin, stop or roll back the deployment's own release;
+    its next one pins a later release. First check that the older release runs on the migrated
+    database ([docs/backups.md](docs/backups.md#older-releases-on-a-newer-database)).
 
 ## Versioning
 
@@ -329,8 +334,8 @@ and the database.
 | Patch | fixes and dependency updates, yt-dlp included, so Dependabot's yt-dlp pull requests become patch releases |
 
 When a yt-dlp update raises the bgutil plugin, raise the provider image in `compose.example.yaml`
-to the same release in that pull request. The tests fail until they match. A host's provider of
-the same major release keeps working, with a warning in the log.
+to the same release in that pull request. The tests fail until they match. The README says what a
+host's provider of [another release](README.md#the-bgutil-provider) does.
 
-The `VERSION_COPY` file of `.github/standard.conf` is the README's install command,
-`YTM_VERSION=X.Y.Z`.
+`VERSION_COPY` in `.github/standard.conf` names the README's install command, `YTM_VERSION=X.Y.Z`,
+so a release changes the version there too.
