@@ -46,11 +46,7 @@ It does refuse requests that other web pages make through a visitor's browser:
   none of them; its text holds no data.
 
 None of this stops a client on the network that sends the right headers itself. So the reverse
-proxy must be the only way to the container's port: README, Install, and
-`docs/deployment.md`, Reverse proxy, say how.
-
-A client that reaches the port directly gets 400 unless `YTM_ALLOWED_HOSTS` lists the address it
-uses.
+proxy must be the only way to the container's port: `docs/deployment.md`, Reverse proxy, says how.
 
 The Jellyfin refresh call does not verify TLS, so that a self-signed Jellyfin certificate on an
 internal network works. The API key is therefore sent without verifying the server, and urllib3's
@@ -102,8 +98,8 @@ How the seal protects the hosts:
 
 - CI builds and smoke-tests the image on every pull request and on main. A release image is
   pushed by digest only, with provenance and an SBOM, and attested by that digest.
-  `CONTRIBUTING.md`, Checks, Release contract and Releasing, says how.
-- The maintainer's signature is the seal `seal/vX.Y.Z`, not the release tag.
+  `README.md`, Licence, says what these two hold and how to print the SBOM. `CONTRIBUTING.md`,
+  Checks and Releasing, has the checks and the release steps.
 - Dependabot checks the pins in `requirements.txt` daily, and the base images, deno and the
   provider image weekly.
 
