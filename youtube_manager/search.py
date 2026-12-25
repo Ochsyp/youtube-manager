@@ -10,7 +10,7 @@ from typing import NamedTuple, Optional
 from urllib.parse import parse_qs, urlsplit
 
 from youtube_manager.jobstate import ordered_videos
-from youtube_manager.media import extract_youtube_id
+from youtube_manager.media import extract_youtube_id, with_scheme
 
 # The longest search the page takes; the rest is cut off.
 SEARCH_LENGTH = 200
@@ -39,9 +39,8 @@ def fold(text: str) -> str:
 # else its path, such as "@example". Its fixed parts are left out, or the word "watch" would find
 # every video. Empty for anything that is no YouTube address.
 def address_parts(address: str) -> list[str]:
-    has_scheme = address.lower().startswith(('http://', 'https://'))
     try:
-        parsed = urlsplit(address if has_scheme else f'https://{address}')
+        parsed = urlsplit(with_scheme(address))
         host = parsed.hostname or ''
     except ValueError:
         # Such as an unclosed bracket, which a search may well hold.
