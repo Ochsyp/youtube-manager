@@ -7,6 +7,11 @@ describes.
 
 ## [Unreleased]
 
+### Changed
+
+- The documents repeat less, and the way back to an older release names the bgutil provider too.
+  ([#104](https://github.com/Ochsyp/youtube-manager/pull/104))
+
 ## [1.5.0] - 2026-12-25
 
 Subscriptions can be checked on request, a finished video stays finished when its refresh fails, and

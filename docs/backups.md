@@ -1,7 +1,5 @@
 # Backups, migrations and restore
 
-<!-- doc-check: runbook -->
-
 How youtube-manager copies its database, what happens when a release migrates it, and how to
 restore a copy or rehearse an upgrade.
 
@@ -15,8 +13,8 @@ restore a copy or rehearse an upgrade.
 ## The copies
 
 Both services copy the database into `data/backups`, beside `youtube.db`, with SQLite's backup
-API. Each copy is one consistent snapshot, taken while both services run, and a single
-self-contained file.
+API. Each copy is one consistent snapshot in a single self-contained file, and no service has to
+stop for it.
 
 > **Warning:** a plain copy of `youtube.db` can catch it mid-write. Restore from these copies.
 
@@ -30,8 +28,8 @@ not release numbers. Pre-migration copies from earlier upgrades stay until you d
 
 ## Daily snapshots
 
-- **The time.** `YTM_DB_SNAPSHOT_TIME` is a UTC time, HH:MM, after which the worker writes the
-  day's snapshot; `TZ` does not change it. The default is `00:30`. Any other value is
+- **The time.** `YTM_DB_SNAPSHOT_TIME` ([Settings](deployment.md#settings)) is a UTC time, HH:MM,
+  after which the worker writes the day's snapshot; `TZ` does not change it. Any other value is
   logged at ERROR, and the default is used.
 - **Between jobs.** The worker takes the snapshot between jobs. If a download is running at that
   time, the snapshot waits for it, and for the filing and subscription check after it.
@@ -57,13 +55,12 @@ flowchart TD
   H -->|no| I[Both services run]
 ```
 
-1. The web UI first copies the database to `youtube-pre-v<new version>-from-v<old version>-<UTC
-   time>.db`. The `/app/data` volume needs free space for that copy. If it cannot be written,
-   nothing is migrated: the web UI logs an ERROR and does not start. A start that keeps failing
-   takes a copy each time.
+1. The web UI first writes the pre-migration copy ([The copies](#the-copies)). The `/app/data`
+   volume needs free space for it. If it cannot be written, nothing is migrated: the web UI logs an
+   ERROR and does not start.
 2. It then migrates the database one step at a time, each step in one transaction. A step that
    fails is rolled back: the database stays at the last step that completed, and the web UI does
-   not start.
+   not start. Each further start writes another copy and tries again.
 3. The log names the copy, and each table's row count before and after.
 4. The worker waits up to 300 seconds for the web UI to finish. Only if the web UI has not
    finished by then does the worker exit with status 1, so a restart policy brings it back.
@@ -96,14 +93,16 @@ docker compose -f compose.example.yaml stop
    > SQLite from applying an old journal to the snapshot.
 
    Move them into a new directory. The files belong to `PUID`, so this may need `sudo`.
-3. Copy the snapshot from `data/backups/` into `data/` as `youtube.db`.
+3. Copy the snapshot from `data/backups/` into `data/` as `youtube.db`. The containers give it to
+   `PUID` at their start.
 
    > **Warning:** to undo an update, take the `youtube-pre-v…` copy that the update made, not a
-   > daily snapshot: one taken after the update holds the migrated schema.
+   > daily snapshot: one taken after the update holds the migrated schema. If that update failed
+   > and left several copies, take its first one.
 
 4. To go back to the release the copy came from, set `YTM_VERSION` in `.env` to that release: the
-   line you wrote down before the update ([Update](../README.md#update), step 2). A newer release
-   would migrate the copy again.
+   line you wrote down before the update ([Update](../README.md#update), step 2). Set the image of
+   `bgutil-provider` back too. A newer release would migrate the copy again.
 5. Start both containers:
 
 ```sh
@@ -114,7 +113,8 @@ docker compose -f compose.example.yaml up -d
 
 Try a new release's migration on a copy, on any machine with Docker:
 
-1. Copy the newest snapshot into an empty directory, as `youtube.db`.
+1. Copy the newest snapshot into an empty directory, as `youtube.db`. The copy and the directory
+   must belong to you, since the command below runs as you.
 2. From that directory, let the new release migrate it:
 
    ```sh
@@ -123,5 +123,5 @@ Try a new release's migration on a copy, on any machine with Docker:
      -c "from youtube_manager import applog, database; applog.configure(); database.initialize_database()"
    ```
 
-3. Check the log: every table the database had keeps its row count. No output means that release
-   has no schema change for this database.
+3. Check the log: every table the database had keeps its row count. A run that logs
+   nothing means that release has no schema change for this database.

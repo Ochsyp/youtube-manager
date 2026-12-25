@@ -21,8 +21,8 @@ media server at home, with Docker on a Linux host.
 | Need | Details |
 |---|---|
 | Docker with Compose, on Linux | amd64 or arm64: the release image is built for both. The worker relies on POSIX process groups |
-| A bgutil PO-token provider (recommended) | a `brainicism/bgutil-ytdlp-pot-provider` container the worker can reach, running the same release as the image's bgutil plugin ([below](#the-bgutil-provider)) |
-| Network access | YouTube and its CDNs only. Pulling the image needs `ghcr.io` and `pkg-containers.githubusercontent.com` |
+| A bgutil PO-token provider (recommended) | a `brainicism/bgutil-ytdlp-pot-provider` container the worker can reach ([which release, and why](#the-bgutil-provider)) |
+| Network access | YouTube and its CDNs only. Pulling the image needs `ghcr.io` and `pkg-containers.githubusercontent.com`; the provider's image comes from Docker Hub |
 | Optional | Jellyfin for the library refresh; an HTTP(S) proxy for egress |
 
 Nothing is fetched from GitHub at run time: yt-dlp's JavaScript challenge solver (yt-dlp-ejs) and
@@ -31,7 +31,7 @@ deno, which runs it, ship in the image.
 ### The bgutil provider
 
 The worker's `Components:` line in its log names the release of the image's bgutil plugin. Run
-the provider on that release:
+the provider on that release. Each release's `compose.example.yaml` already names it:
 
 - The plugin refuses a provider of another major release, and warns about any other difference.
 - yt-dlp asks YouTube as one of several clients, and a release can change which. YouTube gives some
@@ -131,8 +131,9 @@ Open the UI under the name the proxy serves it at.
    > previous release cannot run on the migrated database. Going back then needs the database
    > copy from before the update ([Restore](docs/backups.md#restore)).
 
-2. Write down the `YTM_VERSION` line of your `.env`. A way back needs it: step 5 replaces it, and
-   the database copy names schema versions, not releases.
+2. Write down the `YTM_VERSION` line of your `.env` and the `image:` line of `bgutil-provider` in
+   your copy of the example. A way back needs both: steps 4 and 5 replace them, and the database
+   copy names schema versions, not releases.
 3. Make sure the `/app/data` volume has free space for a copy of the database. A release with a
    newer schema copies it before it migrates, and does not start without the copy.
 4. Compare the `bgutil-provider` image in the release's `compose.example.yaml`, at
@@ -147,7 +148,7 @@ docker compose -f compose.example.yaml up -d
 
    It pulls the images and recreates the containers together.
 
-Going back to the previous release works the same way, with the line from step 2, unless the
+Going back to the previous release works the same way, with both lines from step 2, unless the
 warning in step 1 applies. To try an update on a copy of the database first, see
 [Rehearse an upgrade](docs/backups.md#rehearse-an-upgrade).
 
@@ -158,10 +159,10 @@ warning in step 1 applies. To try an update on a copy of the database first, see
 | Low-quality downloads | yt-dlp uses a client that needs a PO token, and no bgutil provider of the plugin's major release is reachable | [The bgutil provider](#the-bgutil-provider) |
 | "YouTube limits this connection for now" | YouTube's bot check or rate limit, for every video asked for from your address; waiting helps | [The bgutil provider](#the-bgutil-provider), [Retries](docs/deployment.md#retries-and-stops) |
 | Every request gets 400 | the `Host` is not in `YTM_ALLOWED_HOSTS`, or a client reaches the published port directly, under another address than `localhost` or `127.0.0.1` | [Host pinning](SECURITY.md#known-exposure) |
-| Every POST gets 403 | the proxy drops the port from `Host` | [Reverse proxy](docs/deployment.md#reverse-proxy) |
+| Every POST over plain HTTP gets 403 | the proxy changes `Host`, or drops its port | [Reverse proxy](docs/deployment.md#reverse-proxy) |
 | Nothing is filed | the `LIBRARY_SENTINEL` file is missing, or the library is not writable for `PUID` | [The library sentinel](docs/deployment.md#the-library-sentinel), [Install](#install), step 2 |
-| The worker restarts in a loop | the staging folder is not writable for `PUID` | [Install](#install), step 2 |
-| A service exits at start | the database has a schema from a later major release, or the volume has no room for the pre-migration copy | [Older releases on a newer database](docs/backups.md#older-releases-on-a-newer-database), [Migrations](docs/backups.md#before-a-migration) |
+| The worker restarts in a loop | the staging folder is not writable for `PUID`, or the web UI did not finish a migration | [Install](#install), step 2, [Migrations](docs/backups.md#before-a-migration) |
+| A service exits at start | the database has a schema from a later major release, the volume has no room for the pre-migration copy, or a migration step failed | [Older releases on a newer database](docs/backups.md#older-releases-on-a-newer-database), [Migrations](docs/backups.md#before-a-migration) |
 | A stop is cut off | the stop grace period is too short for a large copy | [Stopping](docs/deployment.md#retries-and-stops) |
 
 ## Repository layout
