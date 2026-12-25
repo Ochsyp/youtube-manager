@@ -107,7 +107,9 @@ def test_addresses():
     assert finds(row(url='https://www.youtube.com/@Example/videos'), 'example')
     assert address_parts('https://www.youtube.com/channel/UCexample') == ['UCexample']
     assert address_parts('https://www.youtube.com/watch?v=short') == []
-    assert address_parts('https://[') == address_parts('https://youtube.com.example.net/@x') == []
+    for other in ('https://[', '[part', 'youtube.com', 'https://youtube.com.example.net/@x',
+                  'https://notyoutube.com/@x', 'https://youtube.com@example.net/@x'):
+        assert address_parts(other) == [], other
 
 
 # A playlist is found through its videos too. The words may stand partly in its own name, and a

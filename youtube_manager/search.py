@@ -5,7 +5,6 @@
 # only and gives % and _ a meaning, and the history page has loaded every entry anyway (app.history).
 # -------------------------------------------------------
 
-import re
 import unicodedata
 from typing import NamedTuple, Optional
 from urllib.parse import parse_qs, urlsplit
@@ -16,7 +15,8 @@ from youtube_manager.media import extract_youtube_id
 # The longest search the page takes; the rest is cut off.
 SEARCH_LENGTH = 200
 
-YOUTUBE_ADDRESS = re.compile(r'(https?://)?([\w-]+\.)*(youtube(-nocookie)?\.com|youtu\.be)/', re.IGNORECASE)
+# Compared with a dot before the host, so that no other name that merely ends like one passes.
+YOUTUBE_HOSTS = ('.youtube.com', '.youtube-nocookie.com', '.youtu.be')
 
 
 # What a search finds in one download: the download itself, or only `videos` in that playlist or
@@ -39,9 +39,15 @@ def fold(text: str) -> str:
 # else its path, such as "@example". Its fixed parts are left out, or the word "watch" would find
 # every video. Empty for anything that is no YouTube address.
 def address_parts(address: str) -> list[str]:
-    if not YOUTUBE_ADDRESS.match(address):
+    has_scheme = address.lower().startswith(('http://', 'https://'))
+    try:
+        parsed = urlsplit(address if has_scheme else f'https://{address}')
+        host = parsed.hostname or ''
+    except ValueError:
+        # Such as an unclosed bracket, which a search may well hold.
         return []
-    parsed = urlsplit(address if address.lower().startswith('http') else f'https://{address}')
+    if not f'.{host}'.endswith(YOUTUBE_HOSTS):
+        return []
     ids = [part for part in (extract_youtube_id(address), *parse_qs(parsed.query).get('list', [])) if part]
     path = parsed.path.strip('/').removeprefix('channel/')
     return ids or [path] * (path not in ('', 'watch', 'playlist'))
