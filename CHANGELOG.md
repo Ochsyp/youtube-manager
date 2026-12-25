@@ -7,11 +7,24 @@ describes.
 
 ## [Unreleased]
 
-The first start migrates the database to schema version 5, which adds two columns. It copies the
-database to `backups/` first, so the volume needs room for one more copy. Upgrade the web UI and the
-worker in one step, as `docker compose up -d` does. Going back to 1.4.0 needs no step: it logs a
-warning about the newer schema. A check asked for but not yet run then waits until the host goes
-forward again.
+## [1.5.0] - 2026-12-25
+
+Subscriptions can be checked on request, a finished video stays finished when its refresh fails, and
+the start page shows the free disk space. "Refresh details" of many downloads no longer fetches what
+was cancelled, removed or skipped. No setting changes. yt-dlp stays at 2026.12.12 and the bgutil
+plugin at 2.0.2, so the PO-token provider stays at 2.0.2.
+
+Before a host upgrades, check that the volume holding the database has room for one more copy of it.
+The first start copies the database to `backups/` beside it (`data/backups` by default), then brings
+it to schema version 5. From 1.4.0 that adds two columns, and the copy is
+`youtube-pre-v5-from-v4-<UTC time>.db`. From 1.3.0 it adds three in the same start, with one copy,
+`youtube-pre-v5-from-v3-<UTC time>.db`. If the copy cannot be written, the web UI logs an ERROR and
+does not start, and the database stays as it was. Upgrade the web UI and the worker in one step, as
+`docker compose up -d` does: the worker waits up to 300 seconds for that migration.
+
+Going back to 1.4.0 or 1.3.0 needs no step: both run on the upgraded database and log a warning
+about the newer schema in each service. A check asked for but not yet run then waits until the host
+goes forward again.
 
 ### Added
 
@@ -34,11 +47,13 @@ forward again.
   ([#100](https://github.com/Ochsyp/youtube-manager/pull/100))
 - The documents repeat less, and "What can go wrong" in the README leads to more of the places
   that help. ([#102](https://github.com/Ochsyp/youtube-manager/pull/102))
+- The image ships FastAPI 0.168.4 instead of 0.168.3.
+  ([#103](https://github.com/Ochsyp/youtube-manager/pull/103))
 
 ### Fixed
 
 - A finished video stays finished when refreshing its details fails or is cancelled, and the page
-  says why it failed. Videos that failed this way before come right by themselves.
+  says why it failed. Videos that already failed this way are put right some minutes after a start.
   ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
 - A playlist or channel that could not be looked up shows YouTube's own reason.
   ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
@@ -901,7 +916,8 @@ plugin refuses a provider of another major release and warns about any other dif
 - No reverse-proxy name is built in. Before deploying, set `YTM_ALLOWED_HOSTS` on the web service
   to the name the proxy serves the UI under, or every request through the proxy gets 400.
 
-[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/Ochsyp/youtube-manager/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Ochsyp/youtube-manager/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.9...v1.3.0
 [1.2.9]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.8...v1.2.9
