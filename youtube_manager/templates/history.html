@@ -2,24 +2,37 @@
 
 {# History page (GET /history): completed, failed and cancelled jobs, one page at a time. Requires
    `jobs` (this page's slice only, always top-level rows), `total` (every entry, all pages), `page`,
-   `page_count`, and `return_to`, which the route builds as "/history?page=N", so a bulk action
-   keeps its page. Nothing here polls. #}
+   `page_count`, `newer` and `older` (the addresses of the pages beside it), and `return_to`, this
+   page's address, so a bulk action comes back to it. `search` is empty or what was searched for, at
+   most `search_length` long; `hits` tells what was found in each job (search.Hit by its id),
+   `can_select` whether a row here takes a tick, `refreshable` how many found ones have details to
+   refresh. Nothing here polls. #}
 
 {% import "partials/job_actions.html" as actions %}
 
-{% block title %}History{% endblock %}
+{% block title %}{% if search %}“{{ search }}”: {{ '{:,}'.format(total) }} found · {% endif %}History{% endblock %}
 
 {% block content %}
 {% include "partials/bulk_form.html" %}
 <div class="selectable">
     <div class="page-title">
-        <h1>{{ '{:,} past download{}'.format(total, '' if total == 1 else 's') if jobs else 'History' }}</h1>
+        <h1>{{ '{:,} {}download{}{}'.format(total, '' if search else 'past ', '' if total == 1 else 's', ' found' if search else '') if jobs else 'History' }}</h1>
         <div class="actions">
             {% call actions.menu('history-menu', 'More actions for the history') %}
-                {% if jobs %}
+                {% if can_select %}
                     <button type="button" class="start-selecting" onclick="setSelecting(true)">Select several</button>
-                    {# Hands every entry with a file back to the worker, on all pages and not just this
-                       one, so the question says so. #}
+                {% endif %}
+                {# Hands every entry with a file back to the worker, on all pages and not just this
+                   one, so the question says so. During a search only what was found, with its number. #}
+                {% if search and refreshable %}
+                    {% set question = 'Refresh the details of the %s found that %s a file? Nothing else is downloaded.' % (
+                        '1 download' if refreshable == 1 else '{:,} downloads'.format(refreshable),
+                        'has' if refreshable == 1 else 'have') %}
+                    <form action="/history/redownload-all" method="post" onsubmit='return confirm({{ question | tojson }});'>
+                        <input type="hidden" name="q" value="{{ search }}">
+                        <button>Refresh details of all found</button>
+                    </form>
+                {% elif jobs and not search %}
                     <form action="/history/redownload-all" method="post"
                           onsubmit="return confirm('Refresh the details of every download that has a file, on all pages of the history? Nothing else is downloaded.');">
                         <button>Refresh details of all</button>
@@ -34,17 +47,35 @@
         </div>
     </div>
 
+    {# A plain GET form, so the address keeps the search. #}
+    {% if jobs or search %}
+        <form class="search" action="/history" role="search">
+            <label for="search" class="visually-hidden">Search the history</label>
+            <input id="search" type="search" name="q" value="{{ search }}" maxlength="{{ search_length }}" placeholder="Title, channel, playlist or address" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search">
+            <button>Search</button>
+            {% if search %}<a class="button quiet" href="/history">Clear</a>{% endif %}
+        </form>
+    {% endif %}
+
     {% if jobs %}
         <ul class="rows">
             {% for job in jobs %}
+                {% set hit = hits[job.id] %}
                 {% set status = compute_effective_status(job) %}
                 {% set again = next_try(job) if status == 'failed' else none %}
                 <li class="past">
-                    {{ actions.pick(job) }}
+                    {% if hit.itself %}{{ actions.pick(job) }}{% else %}<span class="pick"></span>{% endif %}
                     <div class="text">
                         <a href="/job/{{ job.id }}">{{ actions.job_name(job) }}</a>
                         {% set what = [actions.origin(job) | trim | trim('·') | trim, format_children_summary(job) if status != 'failed'] | select | join(' · ') %}
                         {% if what %}<p>{{ what }}</p>{% endif %}
+                        {# Without a tick box: a bulk action would take all its videos for the one found. #}
+                        {% if hit.videos %}
+                            <p>Found in it:
+                                {% for video in hit.videos[:3] %}<a href="/job/{{ video.id }}">{{ actions.job_name(video) }}</a>{{ ', ' if not loop.last }}{% endfor %}
+                                {%- if hit.videos | length > 3 %} and {{ '{:,}'.format(hit.videos | length - 3) }} more{% endif %}</p>
+                            <p class="no-pick">It cannot be ticked, since only {{ 'a video' if hit.videos | length == 1 else 'videos' }} in it matched.</p>
+                        {% endif %}
                         {% if status == 'failed' %}
                             <p class="why">{{ stopped_reason(job) }}</p>
                             {% if again or stopped_by_limit(job) %}<p>{{ actions.next_try_words(job, again) }}</p>{% endif %}
@@ -67,6 +98,12 @@
                 </li>
             {% endfor %}
         </ul>
+    {% elif search %}
+        <section class="empty">
+            <h2>Nothing found for “{{ search }}”</h2>
+            <p>Every word must occur in the title, channel, playlist or address.</p>
+            <p><a href="/history">Show the whole history</a></p>
+        </section>
     {% else %}
         <section class="empty">
             <h2>Nothing has finished yet</h2>
@@ -82,8 +119,8 @@
 {% if page_count > 1 %}
     <nav class="pager" aria-label="Pages of the history">
         <span>Page {{ page }} of {{ page_count }}</span>
-        {% if page > 1 %}<a class="button" href="/history?page={{ page - 1 }}">Newer</a>{% endif %}
-        {% if page < page_count %}<a class="button" href="/history?page={{ page + 1 }}">Older</a>{% endif %}
+        {% if newer %}<a class="button" href="{{ newer }}">Newer</a>{% endif %}
+        {% if older %}<a class="button" href="{{ older }}">Older</a>{% endif %}
     </nav>
 {% endif %}
 {% endblock %}

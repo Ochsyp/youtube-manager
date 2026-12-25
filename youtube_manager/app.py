@@ -19,7 +19,7 @@ from typing import Annotated, NamedTuple, Optional
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import func, not_, or_
 from sqlalchemy.exc import IntegrityError
-from urllib.parse import parse_qs, quote, unquote, urlparse, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse, urlsplit
 
 from youtube_manager import VERSION, applog
 
@@ -90,6 +90,7 @@ from youtube_manager.jobstate import (
 )
 from youtube_manager.media import extract_youtube_id
 from youtube_manager.organizer import remove_downloaded_files, remove_staging_leftovers
+from youtube_manager.search import SEARCH_LENGTH, Hit, clean_search, find, search_words
 
 # Install the shared log format before anything else emits a line, including
 # uvicorn's own startup/access logging -- see applog.py.
@@ -1203,11 +1204,30 @@ def retry_all():
     return redirect_with_flash('/', 'No failed or cancelled downloads to retry.')
 
 
-# GET /history: one page of finished jobs, most recent activity first. The sort and the paging
-# both run over the full result set, so `page` is clamped into range rather than trusted.
-@app.get('/history')
-def history(request: Request, page: int = 1):
+# The history's address for one page of it, or of what a search finds, for every link and redirect.
+def history_path(search: str = '', page: int = 1) -> str:
+    query = ({'q': search} if search else {}) | ({'page': page} if page > 1 else {})
+    return f'/history?{urlencode(query)}' if query else '/history'
+
+
+# Every download in the history that `search` finds, with what it found, or all of them without one.
+def search_history(search: str) -> list[tuple[Download, Hit]]:
     jobs = query_downloads(HISTORY_STATUSES)
+    if not search:
+        return [(job, Hit(True, [])) for job in jobs]
+    words = search_words(search)
+    return [(job, hit) for job in jobs if (hit := find(job, words))]
+
+
+# GET /history: one page of finished jobs, most recent activity first, or of those that the search
+# `q` finds. The search, the sort and the paging all run over the full result set, so `page` is
+# clamped into range rather than trusted.
+@app.get('/history')
+def history(request: Request, page: int = 1, q: str = ''):
+    search = clean_search(q)
+    found = search_history(search)
+    hits = {job.id: hit for job, hit in found}
+    jobs = [job for job, _ in found]
 
     jobs.sort(key=lambda job: compute_latest_timestamp(job) or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
 
@@ -1216,14 +1236,24 @@ def history(request: Request, page: int = 1):
     page_count = max(1, -(-len(jobs) // HISTORY_PAGE_SIZE))
     page = min(max(page, 1), page_count)
     start = (page - 1) * HISTORY_PAGE_SIZE
+    shown = jobs[start:start + HISTORY_PAGE_SIZE]
 
     return render_template(request, 'history.html', {
-        'jobs': jobs[start:start + HISTORY_PAGE_SIZE],
+        'jobs': shown,
         'total': len(jobs),
         'page': page,
         'page_count': page_count,
-        # With the page number, so a bulk action comes back to the page it was started on.
-        'return_to': f'/history?page={page}' if page > 1 else '/history',
+        'search': search,
+        'search_length': SEARCH_LENGTH,
+        'hits': hits,
+        'can_select': any(hits[job.id].itself for job in shown),
+        # What "Refresh details of all found" takes, which leaves alone a list that was found only
+        # through a video in it, as /history/redownload-all does.
+        'refreshable': sum(1 for job in jobs if hits[job.id].itself and videos_to_refresh(job)),
+        'newer': history_path(search, page - 1) if page > 1 else None,
+        'older': history_path(search, page + 1) if page < page_count else None,
+        # With the search and the page, so a bulk action comes back to where it was started.
+        'return_to': history_path(search, page),
     })
 
 
@@ -1709,33 +1739,38 @@ BULK_RETURN_PATHS = frozenset({'/', '/history'})
 
 
 # The target is rebuilt from parts that are each validated on their own -- the path against the
-# allowlist, the page through int() -- so no part of the submitted value reaches the redirect.
+# allowlist, the page through int(), a search encoded anew -- so none reaches the redirect as sent.
 def safe_return_path(path: str) -> str:
     parsed = urlparse(path)
     # A scheme or host means it addresses somewhere else, whatever path it carries.
     if parsed.scheme or parsed.netloc or parsed.path not in BULK_RETURN_PATHS:
         return '/'
 
-    page = parse_qs(parsed.query).get('page', [''])[0]
+    query = parse_qs(parsed.query)
+    page = query.get('page', [''])[0]
     # int() refuses a superscript two, which isdigit() takes, and thousands of digits.
     number = int(page) if page.isdecimal() and len(page) < 10 else 1
-    return f'{parsed.path}?page={number}' if number > 1 else parsed.path
+    if parsed.path != '/history':
+        return parsed.path
+    return history_path(clean_search(query.get('q', [''])[0]), number)
 
 
 # POST /history/redownload-all: queues a refresh of every entry the history view lists that has a
 # file, in one session and one commit, leaving alone any that went back into progress meanwhile.
+# With a search `q`, only of what it finds, and not of a playlist found through a video in it.
 @app.post('/history/redownload-all')
-def redownload_all():
+def redownload_all(q: str = Form('')):
     # Reuse the history query so the button acts on every entry that view lists, which is
     # more than the page on screen once history is paginated.
-    job_ids = [job.id for job in query_downloads(HISTORY_STATUSES)]
+    search = clean_search(q)
+    job_ids = [job.id for job, hit in search_history(search) if hit.itself]
 
     with Session() as db:
         jobs = load_jobs(db, job_ids)
-        message = request_redownloads(db, jobs) if jobs else 'The history is empty.'
+        message = request_redownloads(db, jobs) if jobs else 'Nothing to refresh.'
         db.commit()
 
-    return redirect_with_flash('/history', message)
+    return redirect_with_flash(history_path(search), message)
 
 
 # GET /job/{job_id}/log: the whole log for one job on its own page. A missing job still renders

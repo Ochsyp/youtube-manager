@@ -7,6 +7,11 @@ describes.
 
 ## [Unreleased]
 
+### Added
+
+- The history has a search: by title, channel, playlist or address, and for videos inside a
+  playlist. ([#106](https://github.com/Ochsyp/youtube-manager/pull/106))
+
 ### Changed
 
 - The documents repeat less, and the way back to an older release names the bgutil provider too.
