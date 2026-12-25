@@ -7,6 +7,19 @@ describes.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-25
+
+The history has a search, and the button that downloads skipped or removed videos says so. An
+address with "HTTPS://" in capitals is no longer refused. No setting changes. yt-dlp stays at
+2026.12.12 and the bgutil plugin at 2.0.2, so the PO-token provider stays at 2.0.2.
+
+The database stays at schema version 5, so an update from 1.5.0 changes nothing in it. From an older
+release, read the notes of 1.5.0 first: they say what the first start does to the database.
+
+Going back to 1.5.0 needs no step. The error message of a playlist whose videos were all skipped
+under 1.6.0 still names the button "Download all videos". In 1.5.0 that button is called "Refresh
+details of all videos".
+
 ### Added
 
 - The history has a search: by title, channel, playlist or address, and for videos inside a
@@ -936,7 +949,8 @@ plugin refuses a provider of another major release and warns about any other dif
 - No reverse-proxy name is built in. Before deploying, set `YTM_ALLOWED_HOSTS` on the web service
   to the name the proxy serves the UI under, or every request through the proxy gets 400.
 
-[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/youtube-manager/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/Ochsyp/youtube-manager/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/Ochsyp/youtube-manager/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Ochsyp/youtube-manager/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Ochsyp/youtube-manager/compare/v1.2.9...v1.3.0
