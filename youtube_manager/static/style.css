@@ -173,16 +173,16 @@ button:active { transform: scale(.97); }
 button.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 button.primary:hover { border-color: var(--accent-strong); background: var(--accent-strong); }
 button[aria-disabled=true] { opacity: .85; cursor: default; }
-button.quiet {
+button.quiet, .button.quiet {
     padding: 0 12px;
     border-color: transparent;
     background: transparent;
     color: var(--accent);
 }
-button.quiet:hover { background: var(--hover); }
+button.quiet:hover, .button.quiet:hover { background: var(--hover); }
 button.danger { color: var(--fail); }
 
-input[type=text] {
+input[type=text], input[type=search] {
     min-height: 44px;
     min-width: 0;
     padding: 0 14px;
@@ -192,6 +192,9 @@ input[type=text] {
     color: inherit;
     font: inherit;
 }
+/* The browser's own cross only empties the field; "Clear" also takes the search away. */
+input[type=search] { appearance: none; }
+input[type=search]::-webkit-search-cancel-button { display: none; }
 ::placeholder { color: var(--muted); opacity: 1; }
 input[type=checkbox], input[type=radio] {
     width: 20px;
@@ -415,6 +418,9 @@ input[type=checkbox], input[type=radio] {
 
 .page-title { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 28px 0 16px; }
 .page-title .actions { margin-right: -12px; }
+.search { display: flex; gap: 8px; margin: 0 0 20px; }
+.search input { flex: 1; }
+.search .quiet { margin-right: -12px; }
 .pager { justify-content: flex-start; align-items: center; gap: 8px; margin: 24px 0 0; }
 .pager span { margin-right: auto; color: var(--muted); }
 .up {
@@ -477,6 +483,9 @@ input[type=checkbox], input[type=radio] {
 .pick { display: none; }
 .selecting .pick { display: grid; place-items: center; flex: none; width: 44px; height: 44px; cursor: pointer; }
 .selecting .rows .pick { margin-left: -12px; }
+.selecting span.pick { cursor: default; }
+.no-pick { display: none; }
+.selecting .no-pick { display: block; }
 .selecting .now .pick { grid-column: 3; justify-self: end; }
 .selecting .actions, .selecting .all-action, .selecting .start-selecting { display: none; }
 .bulk-bar { display: none; }
@@ -521,6 +530,10 @@ input[type=checkbox], input[type=radio] {
     .now .actions, .selecting .now .pick { grid-column: 3; grid-row: 2; }
     .now .bar { margin: 12px 0; }
     .now .facts { grid-column: 1 / -1; gap: 2px 12px; }
+
+    .search { flex-wrap: wrap; }
+    .search input { flex: 1 1 100%; }
+    .search button { flex: 1; }
 
     /* The time goes under the text, which leaves a long name its width. */
     .rows .past { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; }

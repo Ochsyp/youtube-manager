@@ -221,9 +221,12 @@ def test_impossible_id_is_refused(client, number):
 
 
 # A bulk action returns to the page of the history it came from; anything that is no page number
-# leads to the first one.
+# leads to the first one. A search goes along, encoded anew.
 @pytest.mark.parametrize(('page', 'location'), [
     ('2', '/history?page=2'), ('²', '/history'), ('-2', '/history'), ('9' * 5000, '/history'),
+    ('2&q=100%25+%C3%BCber', '/history?q=100%25+%C3%BCber&page=2'),
+    ('1&q=a%0D%0ASet-Cookie:+b', '/history?q=a+Set-Cookie%3A+b'),
+    ('1&q=%2F%2Fexample.net%26page%3D9', '/history?q=%2F%2Fexample.net%26page%3D9'),
 ])
 def test_bulk_action_returns_to_its_page(client, page, location):
     response = post(client, '/bulk/retry', {'return_to': f'/history?page={page}'})

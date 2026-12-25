@@ -429,7 +429,7 @@ def test_long_history_turns_pages(client, make_job):
     assert f'{HISTORY_PAGE_SIZE + 1} past downloads' in visible(first)
     assert 'Page 1 of 2' in visible(first)
     assert 'href="/history?page=2"' in first and 'href="/history?page=1"' not in first
-    assert 'href="/history?page=1"' in second and 'href="/history?page=3"' not in second
+    assert 'href="/history">Newer' in second and 'href="/history?page=3"' not in second
     assert 'name="return_to" value="/history?page=2"' in second
 
 

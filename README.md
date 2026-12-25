@@ -106,6 +106,10 @@ Open the UI under the name the proxy serves it at.
 - **Follow a download:** the start page shows what runs, what waits and what did not finish. A
   failure says why, and when the next automatic try comes. A download's page shows its details, the
   videos of a playlist and the end of its log. History lists what finished, failed or was cancelled.
+- **Search the history** by title, channel, playlist or address. Every word must occur. Capital
+  letters, accents and umlauts make no difference: "uber" finds "Über". A video inside a playlist is
+  found too, with a link to it. Select several and "Refresh details of all found" leave out a
+  playlist that was found only that way.
 - **Rarer actions** are behind the "…" button of a row or a list, such as Remove, Cancel all and
   Select several. For a subscription, Get older videos now is there too.
 - **Find finished files:** when a download failed although its file is in the library, open the
