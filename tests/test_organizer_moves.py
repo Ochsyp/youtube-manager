@@ -19,7 +19,7 @@ import requests
 from youtube_manager import organizer
 from youtube_manager.database import Download
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 THUMB_URL = f'https://i.ytimg.com/vi/{VIDEO_ID}/maxresdefault.jpg'
 
 

@@ -41,6 +41,9 @@ goes forward again.
 - The README says what the bgutil provider does not do: it does not guarantee that YouTube's bot
   check stays away. Its reason for the provider no longer claims that every download needs one.
   ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
+- "Refresh details" of many downloads downloads nothing new. In the history, a selection or a
+  playlist, what was cancelled, removed or skipped, or has no file, stays as it is.
+  ([#100](https://github.com/Ochsyp/youtube-manager/pull/100))
 
 ### Fixed
 
@@ -49,6 +52,16 @@ goes forward again.
   ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
 - A playlist or channel that could not be looked up shows YouTube's own reason.
   ([#97](https://github.com/Ochsyp/youtube-manager/pull/97))
+- A playlist or channel that cannot be looked up is given up on after 8 automatic retries, as a
+  video is. One that was gone was asked for again for good.
+  ([#100](https://github.com/Ochsyp/youtube-manager/pull/100))
+- A refresh keeps the day a video finished, so Jellyfin does not list it as new.
+  ([#100](https://github.com/Ochsyp/youtube-manager/pull/100))
+- An open page keeps following changes after the server's clock was set back.
+  ([#100](https://github.com/Ochsyp/youtube-manager/pull/100))
+- An impossible id or page number no longer ends in an internal error, and a subscription can no
+  longer be stored as a single video.
+  ([#100](https://github.com/Ochsyp/youtube-manager/pull/100))
 
 ## [1.4.0] - 2026-12-24
 

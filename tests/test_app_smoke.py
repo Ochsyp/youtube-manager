@@ -12,7 +12,7 @@ from sqlalchemy import event, text
 from youtube_manager import database, worker
 from youtube_manager.database import Download
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 
 # A time well before any test runs, for rows whose updated_at a write must move.
 EARLIER = datetime(2026, 1, 1, tzinfo=timezone.utc)

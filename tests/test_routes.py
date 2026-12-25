@@ -3,17 +3,21 @@
 #
 # What the web routes answer over HTTP, beyond the URL helpers tests/test_urls.py covers: each
 # rejection of /add and /subscriptions/add ends in a redirect with its message and stores
-# nothing, the two subscription toggles flip and report, and the polling endpoints the dashboard,
-# the job page and the log page use report a change only after a write.
+# nothing, the two subscription toggles flip and report, the polling endpoints the dashboard, the
+# job page and the log page use report a change only after a write, and a malformed id or page
+# number ends in no error.
 # -------------------------------------------------------
+
+import re
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from youtube_manager import worker
 from youtube_manager.app import NOT_DOWNLOADABLE_MESSAGE
-from youtube_manager.database import Download, Subscription
+from youtube_manager.database import Download, Subscription, utcnow
 
-VIDEO_ID = 'dQw4w9WgXcQ'
+VIDEO_ID = 'exampleVid1'
 VIDEO_URL = f'https://www.youtube.com/watch?v={VIDEO_ID}'
 CHANNEL_URL = 'https://www.youtube.com/@example'
 PLAYLIST_URL = 'https://www.youtube.com/playlist?list=PLexample'
@@ -34,7 +38,7 @@ def count(db, model) -> int:
 # nothing.
 @pytest.mark.parametrize(('url', 'request_type', 'message'), [
     (VIDEO_URL, 'movie', 'Invalid request type.'),
-    ('https://example.com/watch?v=dQw4w9WgXcQ', 'video', 'This is not a YouTube address'),
+    ('https://example.com/watch?v=exampleVid1', 'video', 'This is not a YouTube address'),
     ('https://www.youtube.com/results?search_query=x', 'video', NOT_DOWNLOADABLE_MESSAGE),
     (CHANNEL_URL, 'video', 'This address is a channel, not a video.'),
     (VIDEO_URL, 'channel', 'This address is a video, not a channel.'),
@@ -52,6 +56,7 @@ def test_add_rejections_store_nothing(client, db, url, request_type, message):
 # stores nothing; a URL already subscribed is refused with its own message.
 @pytest.mark.parametrize(('url', 'subscription_type', 'message'), [
     (CHANNEL_URL, 'movie', 'Invalid subscription type.'),
+    (VIDEO_URL, 'video', 'Invalid subscription type.'),
     ('https://example.com/@example', 'channel', 'This is not a YouTube address'),
     ('https://www.youtube.com/feed/subscriptions', 'channel', NOT_DOWNLOADABLE_MESSAGE),
     (PLAYLIST_URL, 'channel', 'This address is a playlist, not a channel.'),
@@ -172,6 +177,58 @@ def test_log_poll_reports_a_change_and_carries_the_log(client, make_job):
     answer = client.get(f'/api/job/{job.id}/log', params={'since': first['latest']}).json()
     assert answer['changed'] is True
     assert answer['log_content'] == 'first line\nsecond line\n'
+
+
+# After the clock was set back, rows can be dated later than now. Every poll still sees a new change
+# behind such a row, starting from what the page itself carries, and then reports no change again.
+@pytest.mark.parametrize('page', ['/', '/job/{id}', '/job/{id}/log'])
+def test_polls_see_changes_behind_a_future_date(client, db, make_job, page):
+    parent, child = playlist_with_a_video(make_job)
+    ahead = make_job(youtube_id='aaaaaaaaaaa', parent_id=None if page == '/' else parent.id,
+                     updated_at=utcnow() + timedelta(hours=1))
+    page = page.format(id=parent.id)
+    poll = '/api/queue' if page == '/' else f'/api{page}'
+
+    baseline = re.search(r'LastUpdate = "([^"]+)"', client.get(page).text).group(1)
+    assert datetime.fromisoformat(baseline) <= utcnow()
+    baseline = client.get(poll, params={'since': baseline}).json()['latest']
+    assert client.get(poll, params={'since': baseline}).json()['changed'] is False
+
+    worker.update_job(child.id, status='downloading', progress='40%')
+    answer = client.get(poll, params={'since': baseline}).json()
+    assert answer['changed'] is True
+    assert client.get(poll, params={'since': answer['latest']}).json()['changed'] is False
+
+    # A page that was open while the clock went back still carries the later date.
+    with db() as session:
+        later = session.get(Download, ahead.id).updated_at.replace(tzinfo=timezone.utc)
+    answer = client.get(poll, params={'since': later.isoformat()}).json()
+    assert answer['changed'] is True
+    assert client.get(poll, params={'since': answer['latest']}).json()['changed'] is False
+
+
+# An id SQLite cannot hold is refused as any text that is no id, on every route that takes one.
+@pytest.mark.parametrize('number', [2**63, -1])
+def test_impossible_id_is_refused(client, number):
+    for path in ('/job/{}', '/job/{}/log', '/api/job/{}', '/api/job/{}/log', '/api/job/{}/section'):
+        assert client.get(path.format(number)).status_code == 422, path
+    for path in ('/retry/{}', '/cancel/{}', '/job/{}/redownload', '/job/{}/delete',
+                 '/subscriptions/{}/check-now', '/subscriptions/delete/{}'):
+        assert post(client, path.format(number)).status_code == 422, path
+    for path in ('/bulk/retry', '/bulk/cancel', '/bulk/redownload', '/bulk/delete'):
+        assert post(client, path, {'job_ids': [number]}).status_code == 422, path
+    assert client.get(f'/job/{2**63 - 1}').status_code == 200
+
+
+# A bulk action returns to the page of the history it came from; anything that is no page number
+# leads to the first one.
+@pytest.mark.parametrize(('page', 'location'), [
+    ('2', '/history?page=2'), ('²', '/history'), ('-2', '/history'), ('9' * 5000, '/history'),
+])
+def test_bulk_action_returns_to_its_page(client, page, location):
+    response = post(client, '/bulk/retry', {'return_to': f'/history?page={page}'})
+
+    assert (response.status_code, response.headers['location']) == (303, location)
 
 
 # Both polls answer 404 for a job that is gone, so the page stops polling it: the job poll with

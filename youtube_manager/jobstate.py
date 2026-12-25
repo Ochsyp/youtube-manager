@@ -31,7 +31,8 @@ TERMINAL_STATUSES = ('completed', 'failed', 'cancelled', 'deleted')
 # without queuing it, so a later scan cannot take it for new. Queued only on request: a first scan
 # with backfill_existing on ("Get older videos now"), a playlist or channel download that adopts
 # the row, its URL pasted into the start page, or Refresh details on it or on its playlist or
-# channel. Never set on a parent; a parent left in flight with only such children fails (settle_parent).
+# channel (videos_to_refresh). Never set on a parent; a parent left in flight with only such children
+# fails (settle_parent).
 SKIPPED_STATUS = 'skipped'
 
 # Statuses the worker will pick up from the queue and act on.
@@ -50,7 +51,7 @@ HISTORY_STATUSES = ('completed', 'failed', 'cancelled')
 PARENT_REQUEST_TYPES = ('playlist', 'channel')
 
 # The error a parent left in flight fails with once every child is SKIPPED_STATUS (see
-# settle_parent): nothing was downloaded, and a redownload of the parent queues each child.
+# settle_parent): nothing was downloaded, and a refresh on the parent's own page queues each child.
 ALL_SKIPPED_ERROR = (
     'Every video was skipped, so nothing was downloaded. '
     '"Refresh details of all videos" on this download\'s page fetches them.'
@@ -357,6 +358,24 @@ def is_retriable(job) -> bool:
     if children:
         return any(compute_effective_status(child) in FAILED_OR_CANCELLED for child in children)
     return compute_effective_status(job) in FAILED_OR_CANCELLED
+
+
+# Whether a refresh of its details has a file to keep: a finished or failed video with one on record.
+# Without a file a refresh would be a download, and what a person cancelled, removed or never asked
+# for stays as it is.
+def has_details_to_refresh(job) -> bool:
+    return bool(job.filename) and job.status not in ('cancelled', 'deleted', SKIPPED_STATUS)
+
+
+# The videos that "Refresh details" on `job` works on: those with a file, of a playlist or channel or
+# the video itself. Clicked for this job `alone`, a video is taken as it is, and so is a list whose
+# videos were all removed or skipped: nothing else there downloads them. Empty when there is nothing.
+def videos_to_refresh(job, alone: bool = False) -> list:
+    children = child_jobs(job)
+    videos = [video for video in children or [job] if has_details_to_refresh(video)]
+    if alone and not videos and all(c.status in ('deleted', SKIPPED_STATUS) for c in children):
+        return children or [job]
+    return videos
 
 
 # =======================================================
@@ -746,10 +765,6 @@ def next_try(job, now: Optional[datetime] = None, parent=None) -> Optional[NextT
 
     if job.status != 'failed' or UNSUPPORTED_URL_ERROR.search(job.error or ''):
         return None
-    # A playlist or channel that found no videos has no count: each pass tries it again. Only one
-    # that YouTube limited is counted and waits, as a video does.
-    if is_parent_request(job) and not is_limited(job.error):
-        return NextTry(None, None)
     attempts = job.auto_retry_attempts or 0
     if attempts >= MAX_AUTO_RETRIES:
         return None

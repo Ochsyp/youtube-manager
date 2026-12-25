@@ -108,6 +108,9 @@ All settings are environment variables.
 the host. While the file is missing, the organizer files nothing and logs ERROR at most once an
 hour. So a library disk that is not mounted gets no files.
 
+While the file is missing, the worker also does not download a library video again because it cannot
+find it. Without the variable, "Refresh details" downloads such a video again when the disk is gone.
+
 > **Warning:** create the file before you set the variable, or nothing is filed.
 
 ### The database URL
@@ -131,7 +134,12 @@ up to 6 hours. It survives a restart, and the retries stop after 8 (about 17 hou
 limits the connection (its bot check or rate limit), the wait starts at 1 hour instead, and the 8
 retries take about 37 hours. An address that yt-dlp does not support is not retried.
 
-**Refreshing the details.** A finished video stays finished when "Refresh details" fails or is
+**Refreshing the details.** "Refresh details" works on what has a file. In a playlist, a selection
+or the whole history, it leaves alone what was cancelled, removed or skipped, or has no file yet. On
+the page of one video without a file, it downloads that video. The same holds for a list whose
+videos were all skipped or removed.
+
+A finished video stays finished when "Refresh details" fails or is
 cancelled, as long as its file is there. The page says why it failed, and it is not repeated by
 itself. After a bot check or rate limit, the other refreshes that wait stop too.
 

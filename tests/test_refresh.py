@@ -240,7 +240,8 @@ def test_cancelled_refresh_keeps_the_video_finished(client, monkeypatch, db, mak
     assert 'could not be refreshed' not in client.get(f'/job/{job.id}').text
 
 
-# The same for a playlist whose videos are all finished. With one that is not, it is cancelled.
+# The same for a playlist whose videos are all finished. With one that is not, it is cancelled, and
+# the refresh had left that video as it was.
 @pytest.mark.parametrize(('second', 'expected'), [('completed', 'completed'), ('failed', 'cancelled')])
 def test_cancelled_refresh_of_a_playlist(client, monkeypatch, db, make_job, library, second, expected):
     asked = refuse_lookups(monkeypatch)
@@ -254,7 +255,7 @@ def test_cancelled_refresh_of_a_playlist(client, monkeypatch, db, make_job, libr
     work()
 
     assert [stored(db, job).status for job in (parent, first, other)] == [
-        expected, 'completed', expected]
+        expected, 'completed', second]
     assert stored(db, parent).cancel_requested is False and asked == []
 
 
@@ -267,6 +268,29 @@ def test_cancelled_refresh_without_the_file(client, db, make_job, library):
     work()
 
     assert stored(db, job).status == 'cancelled'
+
+
+# A refresh that works keeps the day the video finished, so the library does not list it as new: for
+# a file in the library, and for one still in staging that gets the name of its new title.
+@pytest.mark.parametrize('place', ['library', 'staging'])
+def test_refresh_keeps_the_finish_date(client, monkeypatch, db, make_job, library, place):
+    job = filed_video(make_job, library)
+    path = library.staging / f'Old title [{V1}].mp4'
+    if place == 'staging':
+        path.write_bytes(b'video')
+        worker.update_job(job.id, filename=str(path))
+    renamed = library.staging / f'New title [{V1}].mp4'
+    monkeypatch.setattr(worker, 'discover_metadata', lambda job, **kwargs: {'title': 'New title'})
+    monkeypatch.setattr(worker, 'resolve_expected_output_path', lambda job, *args: renamed)
+    monkeypatch.setattr(worker, 'organizer_organize_single_job', lambda job_id, tick: True)
+    monkeypatch.setattr(worker, 'organizer_scan_and_process', lambda tick: None)
+
+    client.post(f'/job/{job.id}/redownload')
+    work()
+
+    row = stored(db, job)
+    assert (row.status, aware(row.completed_at)) == ('completed', T0)
+    assert row.filename == (job.filename if place == 'library' else str(renamed))
 
 
 # =======================================================
@@ -476,7 +500,7 @@ def test_other_errors_keep_the_short_wait(db, make_job, library):
 
 
 # A new playlist that meets the bot check keeps YouTube's reason and waits as a video does, instead
-# of asking at every pass; one that failed for another reason is tried at each pass as before.
+# of asking at every pass; one that failed for another reason is counted too, with the shorter wait.
 def test_new_playlist_waits_while_limited(client, monkeypatch, db, make_job, library):
     asked = refuse_lookups(monkeypatch)
     parent = playlist(make_job, status='queued', completed_at=None, title=None)
@@ -497,9 +521,12 @@ def test_new_playlist_waits_while_limited(client, monkeypatch, db, make_job, lib
     worker.retry_failed_jobs()
     assert (stored(db, parent).status, stored(db, parent).auto_retry_attempts) == ('queued', 1)
 
-    worker.update_job(parent.id, status='failed', error='No videos found')
+    worker.update_job(parent.id, status='failed', error='No videos found', next_auto_retry_at=T0)
     worker.retry_failed_jobs()
-    assert stored(db, parent).status == 'queued'
+    row = stored(db, parent)
+    assert (row.status, row.auto_retry_attempts) == ('queued', 2)
+    wait = aware(row.next_auto_retry_at) - datetime.now(timezone.utc)
+    assert timedelta(minutes=8) < wait <= timedelta(minutes=10)
 
 
 # A download that is not tried again by itself says when a click is worth it after a limit only.
