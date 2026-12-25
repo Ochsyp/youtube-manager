@@ -69,19 +69,23 @@ def _host_matches(host: str, domain: str) -> bool:
     return host == domain or host.endswith(f'.{domain}')
 
 
+# `url` with its scheme in small letters, or with https:// when it has none: urlparse() finds the
+# hostname only after a scheme. A phone or a program may write "HTTPS://", which means the same.
+def with_scheme(url: str) -> str:
+    scheme, separator, rest = url.partition('://')
+    if separator and scheme.lower() in ('http', 'https'):
+        return f'{scheme.lower()}://{rest}'
+    return f'https://{url}'
+
+
 # Pull the video ID out of a YouTube URL, covering watch, youtu.be, shorts, embed and live
 # forms. Returns None when the URL does not identify a single video (playlists, channels).
 def extract_youtube_id(url: Optional[str]) -> Optional[str]:
     if not url:
         return None
 
-    url = url.strip()
-
     # Accept bare hostnames the same way the UI does, so "youtu.be/x" parses like a full URL.
-    if not url.startswith(('http://', 'https://')):
-        url = f'https://{url}'
-
-    parsed = urlparse(url)
+    parsed = urlparse(with_scheme(url.strip()))
     # hostname, not netloc: netloc feeds a "user@" prefix and the port into the host match, so
     # "https://youtu.be@example.net/<id>" would pass as a short link.
     host = parsed.hostname or ''

@@ -19,6 +19,13 @@ describes.
 - The button that downloads what was skipped or removed now says so: "Download video", or "Download
   all videos" for a playlist or channel, which asks first. It was called "Refresh details".
   ([#105](https://github.com/Ochsyp/youtube-manager/pull/105))
+- The documents say more exactly what "Refresh details" leaves alone and which copy of the database
+  to take after a failed update. ([#108](https://github.com/Ochsyp/youtube-manager/pull/108))
+
+### Fixed
+
+- An address that begins with "HTTPS://" in capitals is taken, on the start page, for a
+  subscription and in the search. ([#108](https://github.com/Ochsyp/youtube-manager/pull/108))
 
 ## [1.5.0] - 2026-12-25
 

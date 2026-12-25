@@ -111,9 +111,9 @@ All settings are environment variables.
 the host. While the file is missing, the organizer files nothing and logs ERROR at most once an
 hour. So a library disk that is not mounted gets no files.
 
-"Refresh details" downloads a video again when it cannot find the video's file. While the sentinel
-file is missing, it does not do that for a video in the library. Without the variable, it does so
-even when only the disk is gone.
+"Refresh details" ([Retries and stops](#retries-and-stops)) downloads a video again when it cannot
+find the video's file. While the sentinel file is missing, it does not do that for a video in the
+library. Without the variable, it does so even when only the disk is gone.
 
 > **Warning:** create the file before you set the variable, or nothing is filed.
 
@@ -142,13 +142,13 @@ retries take about 37 hours. An address that yt-dlp does not support is not retr
 again and files the video anew with them. It is on the page of each download, and in the History for
 several at once.
 
-- In a playlist, a selection or the whole history, it leaves alone what has no file or was
-  cancelled, removed or skipped. A video is skipped when it is older than the subscription that
-  found it.
+- In a playlist, a selection or the whole history, it leaves alone what has no file yet and what was
+  cancelled, removed or skipped. A video is skipped when a subscription for "New videos only" found
+  it on its first check.
 - For one failed or cancelled video without a file, it downloads that video, as Retry does.
-- For what has no file because it was skipped or removed, the button says what it does instead:
-  "Download video", or "Download all videos" for a playlist or channel. The second also stands on a
-  list whose videos were never looked up, and it asks first.
+- For one video that was skipped or removed, the button is called "Download video" and does that.
+- For a playlist or channel whose videos were all skipped or removed, or never looked up, it is
+  called "Download all videos". It asks first.
 
 A finished video stays finished when "Refresh details" fails or is cancelled, as long as its file is
 there. The page says why it failed, and it is not repeated by itself. After a bot check or rate

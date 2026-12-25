@@ -99,7 +99,8 @@ def test_addresses():
     job = row('Tour')
 
     for search in (WATCH, f'youtu.be/{VIDEO}?si=share', f'https://m.youtube.com/shorts/{VIDEO}',
-                   f'www.youtube.com/watch?v={VIDEO}&list={LIST}'):
+                   f'www.youtube.com/watch?v={VIDEO}&list={LIST}',
+                   f'HTTPS://www.youtube.com/watch?v={VIDEO}'):
         assert finds(job, search), search
     for search in ('watch', 'https', 'www.youtube.com', f'youtu.be/{OTHER}', 'https://example.net/x'):
         assert not finds(job, search), search
