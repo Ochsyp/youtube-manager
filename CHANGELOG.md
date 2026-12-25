@@ -7,11 +7,12 @@ describes.
 
 ## [Unreleased]
 
-## [1.5.0] - 2026-12-24
+## [1.5.0] - 2026-12-25
 
 Subscriptions can be checked on request, a finished video stays finished when its refresh fails, and
-the start page shows the free disk space. No setting changes. yt-dlp stays at 2026.12.12 and the
-bgutil plugin at 2.0.2, so the PO-token provider stays at 2.0.2.
+the start page shows the free disk space. "Refresh details" of many downloads no longer fetches what
+was cancelled, removed or skipped. No setting changes. yt-dlp stays at 2026.12.12 and the bgutil
+plugin at 2.0.2, so the PO-token provider stays at 2.0.2.
 
 Before a host upgrades, check that the volume holding the database has room for one more copy of it.
 The first start copies the database to `backups/` beside it (`data/backups` by default), then brings
@@ -46,6 +47,8 @@ goes forward again.
   ([#100](https://github.com/Ochsyp/youtube-manager/pull/100))
 - The documents repeat less, and "What can go wrong" in the README leads to more of the places
   that help. ([#102](https://github.com/Ochsyp/youtube-manager/pull/102))
+- The image ships FastAPI 0.168.4 instead of 0.168.3.
+  ([#103](https://github.com/Ochsyp/youtube-manager/pull/103))
 
 ### Fixed
 
